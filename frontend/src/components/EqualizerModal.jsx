@@ -1,8 +1,16 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { probeCount } from "../utils/audioLagProbe";
 import { motion, AnimatePresence } from 'framer-motion';
 import { SlidersHorizontal, X, RefreshCw, Check } from 'lucide-react';
 import { EQ_BANDS, EQ_PRESETS, SOUND_PRESETS } from './equalizerConstants';
+import {
+  AUTOEQ_INDEX_URL,
+  buildAutoEqUrls,
+  getCachedAutoEqHeadphones,
+  parseAutoEqIndex,
+  parseAutoEqTxt,
+  setCachedAutoEqHeadphones,
+} from '../audio/autoEqProfile';
 
 
 
@@ -28,110 +36,6 @@ const AMBIENTES_IR = ['Geleira', 'Praia', 'Tubo', 'Squash', 'Túnel', 'Concreto'
 const MATERIAIS = ['Madeira', 'Concreto', 'Vidro', 'Tecido', 'Pedra', 'Metal', 'Carpete'];
 const GENEROS = ['Rock', 'Jazz', 'Ambient', 'Orchestral', 'EDM'];
 const MOTION_MODES = ['Parado', 'Elipse', 'Figura 8', 'Espiral', 'Vertical', 'Caos', 'Reativo'];
-
-function computeAutoEqCurveMaxBoostDb(filters) {
-  try {
-    const ctx = new (window.OfflineAudioContext || window.webkitOfflineAudioContext)(1, 1, 44100);
-    const fftSize = 512;
-    const freqs = new Float32Array(fftSize);
-    for (let i = 0; i < fftSize; i++) {
-      const t = i / (fftSize - 1);
-      freqs[i] = 20 * Math.pow(1000, t);
-    }
-
-    const totalMag = new Float32Array(fftSize).fill(1);
-    for (const f of filters) {
-      const bq = ctx.createBiquadFilter();
-      bq.type = f.type;
-      bq.frequency.value = f.freq;
-      if (f.gainDb !== undefined) bq.gain.value = f.gainDb;
-      if (f.Q !== undefined) bq.Q.value = f.Q;
-      
-      const mag = new Float32Array(fftSize);
-      const phase = new Float32Array(fftSize);
-      bq.getFrequencyResponse(freqs, mag, phase);
-      
-      for (let i = 0; i < fftSize; i++) {
-        totalMag[i] *= Math.max(mag[i], 1e-9);
-      }
-    }
-
-    let maxBoostDb = -999;
-    for (let i = 0; i < fftSize; i++) {
-      const db = 20 * Math.log10(Math.max(totalMag[i], 1e-9));
-      if (db > maxBoostDb) maxBoostDb = db;
-    }
-    return Math.max(0, maxBoostDb);
-  } catch {
-    return Math.max(0, ...filters.map(f => f.gainDb));
-  }
-}
-
-function sanitizeHeadphoneProfile(profile) {
-  const allowed = ["peaking", "lowshelf", "highshelf", "lowpass", "highpass"];
-  const filters = (profile.filters || [])
-    .filter(f => Number.isFinite(f.freq))
-    .map(f => ({
-      type: allowed.includes(f.type) ? f.type : "peaking",
-      freq: Math.max(20, Math.min(20000, f.freq)),
-      gainDb: Math.max(-12, Math.min(6, f.gainDb ?? 0)),
-      Q: Math.max(0.1, Math.min(8, f.Q ?? 1))
-    }))
-    .slice(0, 12);
-    
-  const maxBoostDb = computeAutoEqCurveMaxBoostDb(filters);
-  const safePreampDb = Math.min(profile.preampDb ?? 0, -(maxBoostDb + 0.7));
-  
-  return {
-    ...profile,
-    filters,
-    maxBoostDb,
-    preampDb: safePreampDb,
-    safety: profile.preampDb <= safePreampDb ? "OK" : "ADJUSTED"
-  };
-}
-
-function parseAutoEqTxt(text, meta = {}) {
-  const lines = text.split(/\r?\n/);
-  let preampDb = 0;
-  const filters = [];
-  for (const line of lines) {
-    const preampMatch = line.match(/Preamp:\s*([-+]?\d+(\.\d+)?)\s*dB/i);
-    if (preampMatch) {
-      preampDb = parseFloat(preampMatch[1]);
-      continue;
-    }
-    const filterMatch = line.match(
-      /Filter\s+\d+:\s+ON\s+(\w+)\s+Fc\s+([-+]?\d+(\.\d+)?)\s+Hz\s+Gain\s+([-+]?\d+(\.\d+)?)\s+dB\s+Q\s+([-+]?\d+(\.\d+)?)/i
-    );
-    if (filterMatch) {
-      const autoEqType = filterMatch[1].toUpperCase();
-      const typeMap = {
-        PK: "peaking",
-        LS: "lowshelf",
-        HS: "highshelf",
-        LP: "lowpass",
-        HP: "highpass"
-      };
-      filters.push({
-        type: typeMap[autoEqType] ?? "peaking",
-        freq: Number(filterMatch[2]),
-        gainDb: Number(filterMatch[4]),
-        Q: Number(filterMatch[6])
-      });
-    }
-  }
-  return sanitizeHeadphoneProfile({
-    id: meta.id ?? "custom-profile",
-    name: meta.name ?? "Custom AutoEQ Profile",
-    brand: meta.brand ?? "Unknown",
-    type: meta.type ?? "Unknown",
-    source: "AutoEQ TXT",
-    target: meta.target ?? "Unknown",
-    preampDb,
-    filters
-  });
-}
 
 function M3Chip({ label, selected, onClick, disabled, icon: Icon, checkIcon = true, color = 'primary' }) {
   const activeClasses = {
@@ -203,50 +107,76 @@ export function EqualizerModal({
   const [isCloudLoading, setIsCloudLoading] = useState(false);
   const [isDownloading, setIsDownloading] = useState(false);
   const [cloudError, setCloudError] = useState(null);
+  const [cloudFetchAttempt, setCloudFetchAttempt] = useState(0);
+  const cloudAbortRef = useRef(null);
 
-  // Fetch AutoEQ Index
+  // Fetch AutoEQ Index (cached in-memory, abortable, 15s timeout, retryable)
   useEffect(() => {
-    if (isOpen && cloudHeadphones.length === 0 && !isCloudLoading) {
-      setIsCloudLoading(true);
-      setCloudError(null);
-      fetch('https://raw.githubusercontent.com/jaakkopasanen/AutoEq/master/results/INDEX.md')
-        .then(res => {
-          if (!res.ok) throw new Error('Failed to fetch AutoEQ index');
-          return res.text();
-        })
-        .then(text => {
-          const lines = text.split('\n');
-          const headphones = [];
-          for (const line of lines) {
-            // Match: - [Name](./path/to/folder) by Source on Target
-            const match = line.match(/^- \[(.+?)\]\(\.\/(.+?)\) by/);
-            if (match) {
-              headphones.push({
-                name: match[1],
-                path: match[2],
-                encodedName: match[2].split('/').pop()
-              });
-            }
-          }
-          setCloudHeadphones(headphones);
-          setIsCloudLoading(false);
-        })
-        .catch(err => {
-          console.error('Error fetching AutoEQ index:', err);
-          setCloudError(err.message);
-          setIsCloudLoading(false);
-        });
+    if (!isOpen) return undefined;
+    const cached = getCachedAutoEqHeadphones();
+    if (cached.length > 0) {
+      setCloudHeadphones(cached);
+      return undefined;
     }
-  }, [isOpen, cloudHeadphones.length, isCloudLoading]);
+    if (cloudHeadphones.length > 0) return undefined;
+    const controller = new AbortController();
+    cloudAbortRef.current = controller;
+    const timeoutId = setTimeout(() => controller.abort(), 15000);
+    setIsCloudLoading(true);
+    setCloudError(null);
+    fetch(AUTOEQ_INDEX_URL, { signal: controller.signal })
+      .then((res) => {
+        if (!res.ok) throw new Error(`Failed to fetch AutoEQ index (HTTP ${res.status})`);
+        return res.text();
+      })
+      .then((text) => {
+        const headphones = parseAutoEqIndex(text);
+        setCachedAutoEqHeadphones(headphones);
+        setCloudHeadphones(headphones);
+        setIsCloudLoading(false);
+      })
+      .catch((err) => {
+        if (err?.name === 'AbortError') return;
+        console.error('Error fetching AutoEQ index:', err);
+        setCloudError(err.message);
+        setIsCloudLoading(false);
+      })
+      .finally(() => clearTimeout(timeoutId));
+    return () => {
+      clearTimeout(timeoutId);
+      controller.abort();
+    };
+  }, [isOpen, cloudFetchAttempt]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const retryCloudIndex = () => {
+    setCloudHeadphones([]);
+    setCloudError(null);
+    setCloudFetchAttempt((n) => n + 1);
+  };
 
   const downloadCloudProfile = async (headphone) => {
     try {
       setIsDownloading(true);
-      // Format uses the already encoded path parts directly from INDEX.md
-      const wavUrl = `https://raw.githubusercontent.com/jaakkopasanen/AutoEq/master/results/${headphone.path}/${headphone.encodedName}%20minimum%20phase%2044100Hz.wav`;
-      const txtUrl = `https://raw.githubusercontent.com/jaakkopasanen/AutoEq/master/results/${headphone.path}/${headphone.encodedName}%20ParametricEQ.txt`;
+      const { wavUrl, txtUrl } = buildAutoEqUrls(headphone);
 
-      // Try WAV first
+      // Fetch the TXT first: it is tiny and carries the real preamp /
+      // max-boost metadata. The WAV (impulse response) has no preamp
+      // of its own, so a fixed -0.7 dB guess used to be silently wrong.
+      let txtProfile = null;
+      try {
+        const txtRes = await fetch(txtUrl);
+        if (txtRes.ok) {
+          txtProfile = parseAutoEqTxt(await txtRes.text(), {
+            name: headphone.name,
+            id: headphone.name,
+            source: headphone.source,
+          });
+        }
+      } catch (e) {
+        console.warn('AutoEQ TXT unavailable, continuing with WAV only:', e);
+      }
+
+      // Try WAV first (correct curve via ConvolverNode)
       const wavRes = await fetch(wavUrl);
       if (wavRes.ok) {
         const buf = await wavRes.arrayBuffer();
@@ -255,28 +185,28 @@ export function EqualizerModal({
             id: headphone.name,
             name: headphone.name,
             source: 'AutoEQ WAV',
+            autoEqSource: headphone.source,
+            autoEqTarget: headphone.target,
             _arrayBuffer: buf,
-            preampDb: -0.7,
+            // Real preamp/safety from the TXT when available; otherwise
+            // a conservative guess, honestly flagged as ADJUSTED.
+            preampDb: txtProfile?.preampDb ?? -0.7,
             filters: [],
-            maxBoostDb: 0,
-            safety: 'OK',
+            maxBoostDb: txtProfile?.maxBoostDb ?? 0,
+            safety: txtProfile ? txtProfile.safety : 'ADJUSTED',
           });
         }
         setIsDownloading(false);
         return;
       }
-      
-      // Fallback to TXT
-      const txtRes = await fetch(txtUrl);
-      if (txtRes.ok) {
-        const text = await txtRes.text();
-        if (setAutoEqProfile) {
-          setAutoEqProfile(parseAutoEqTxt(text, { name: headphone.name, id: headphone.name }));
-        }
+
+      // Fallback to TXT (now parsed with the correct LSC/HSC shelves)
+      if (txtProfile) {
+        if (setAutoEqProfile) setAutoEqProfile(txtProfile);
         setIsDownloading(false);
         return;
       }
-      
+
       throw new Error('No profile found (WAV or TXT)');
     } catch (e) {
       console.error('Download error:', e);
@@ -588,13 +518,21 @@ export function EqualizerModal({
                         {cloudError && (
                           <div className="text-xs text-[var(--md-sys-color-error)] text-center mb-4 p-2 bg-[var(--md-sys-color-error)]/10 rounded-lg">
                             Erro ao carregar catálogo: {cloudError}
+                            <button
+                              type="button"
+                              onClick={retryCloudIndex}
+                              disabled={isCloudLoading}
+                              className="block mx-auto mt-2 px-3 py-1 rounded-full bg-[var(--md-sys-color-error)]/20 font-bold disabled:opacity-50"
+                            >
+                              Tentar novamente
+                            </button>
                           </div>
                         )}
 
                         <div className="max-h-[200px] overflow-y-auto custom-scrollbar rounded-lg border border-[var(--md-sys-color-outline-variant)]/20 bg-[var(--md-sys-color-surface-container-low)]">
                           {cloudHeadphones.length > 0 && cloudSearch.length > 1 ? (
                             cloudHeadphones
-                              .filter(h => h.name.toLowerCase().includes(cloudSearch.toLowerCase()))
+                              .filter((h) => `${h.name} ${h.source ?? ''} ${h.target ?? ''}`.toLowerCase().includes(cloudSearch.toLowerCase()))
                               .slice(0, 50)
                               .map((h, i) => (
                                 <button
@@ -603,7 +541,7 @@ export function EqualizerModal({
                                   disabled={isDownloading}
                                   className="w-full text-left px-4 py-3 hover:bg-[var(--md-sys-color-primary)]/10 text-sm border-b border-[var(--md-sys-color-outline-variant)]/10 last:border-0 transition-colors disabled:opacity-50 disabled:cursor-not-allowed group flex justify-between items-center"
                                 >
-                                  <span className="text-[var(--md-sys-color-on-surface)] font-medium group-hover:text-[var(--md-sys-color-primary)] transition-colors">{h.name}</span>
+                                  <span className="text-[var(--md-sys-color-on-surface)] font-medium group-hover:text-[var(--md-sys-color-primary)] transition-colors">{h.name}{h.source ? <span className="block text-[10px] font-normal text-[var(--md-sys-color-on-surface-variant)]">{h.source}{h.target ? ` • ${h.target}` : ''}</span> : null}</span>
                                   <span className="text-[10px] text-[var(--md-sys-color-on-surface-variant)] uppercase tracking-wider bg-[var(--md-sys-color-surface-container-high)] px-2 py-1 rounded">Download</span>
                                 </button>
                               ))
