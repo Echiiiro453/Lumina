@@ -5,7 +5,7 @@ import { Smartphone, X, Wifi, AlertCircle } from 'lucide-react';
 import { motion } from 'framer-motion';
 
 export default function MobileSyncModal({ isOpen, onClose }) {
-  const [ip, setIp] = useState('');
+  const [mobileAddress, setMobileAddress] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
   const [token, setToken] = useState(null);
@@ -17,54 +17,72 @@ export default function MobileSyncModal({ isOpen, onClose }) {
     if (isOpen) {
       setLoading(true);
       setError(null);
+      setMobileAddress(null);
+      setToken(null);
+      setPendingDevice(null);
     }
   }
 
   const handleApprove = () => {
     fetch(`http://localhost:8000/api/mobile/token/approve?token=${token}`, { method: 'POST' })
-      .then(() => onClose())
-      .catch(console.error);
+      .then(response => {
+        if (!response.ok) throw new Error('Falha ao aprovar o dispositivo');
+        onClose();
+      })
+      .catch(() => setError('Não foi possível aprovar o dispositivo. Abra a sincronização e leia o QR Code novamente.'));
   };
 
   useEffect(() => {
     if (isOpen) {
+      const controller = new AbortController();
+      const { signal } = controller;
       Promise.all([
-        fetch('http://localhost:8000/api/network/ip').then(res => res.json()),
-        fetch('http://localhost:8000/api/mobile/token/create', { method: 'POST' }).then(res => res.json())
+        fetch('http://localhost:8000/api/network/ip', { signal }).then(res => res.json()),
+        fetch('http://localhost:8000/api/mobile/token/create', { method: 'POST', signal }).then(res => res.json())
       ])
       .then(([ipData, tokenData]) => {
-        setIp(ipData.ip);
+        if (signal.aborted) return;
+        if (!ipData.ip || !ipData.mobile_port || !tokenData.token) throw new Error('Dados de pareamento incompletos');
+        setMobileAddress(`http://${ipData.ip}:${ipData.mobile_port}`);
         setToken(tokenData.token);
         setLoading(false);
       })
       .catch(err => {
+        if (signal.aborted) return;
         console.error(err);
         setError('Não foi possível obter o IP ou token. Verifique se o servidor está em execução.');
         setLoading(false);
       });
+      return () => controller.abort();
     }
   }, [isOpen]);
 
   useEffect(() => {
     let interval;
+    const controller = new AbortController();
     if (isOpen && token && !pendingDevice) {
       interval = setInterval(() => {
-        fetch(`http://localhost:8000/api/mobile/token/status?token=${token}`)
+        fetch(`http://localhost:8000/api/mobile/token/status?token=${token}`, { signal: controller.signal })
           .then(res => res.json())
           .then(data => {
-            if (data.device_name) {
+            if (!controller.signal.aborted && data.device_name) {
               setPendingDevice(data.device_name);
             }
           })
-          .catch(console.error);
+          .catch(err => {
+            if (!controller.signal.aborted) console.error(err);
+          });
       }, 1000);
     }
-    return () => clearInterval(interval);
+    return () => {
+      clearInterval(interval);
+      controller.abort();
+    };
   }, [isOpen, token, pendingDevice]);
 
   if (!isOpen) return null;
 
-  const url = ip && token ? `http://${ip}:8000/api/mobile?token=${token}` : '';
+  const url = mobileAddress && token ? `${mobileAddress}/api/mobile?token=${token}` : '';
 
   return (
     <div className="fixed inset-0 z-[200] flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm" onClick={onClose}>
