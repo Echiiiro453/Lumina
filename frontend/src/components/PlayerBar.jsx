@@ -1941,6 +1941,9 @@ export function PlayerBar({ currentSong, onClose, onFinish, onNext, onPrev, isSh
     
     const bufferLength = analyserRef.current.frequencyBinCount;
     const dataArray = new Uint8Array(bufferLength);
+    // Cor do tema e quantos quadros faltam para rele-la; evita consultar o CSS a cada quadro.
+    let primaryColor = '#3b82f6';
+    let framesUntilColorRefresh = 0;
     
     const draw = () => {
       probeCount('rafCreated', 'visualizer');
@@ -1950,19 +1953,24 @@ export function PlayerBar({ currentSong, onClose, onFinish, onNext, onPrev, isSh
       ctx.clearRect(0, 0, width, height);
       
       const barWidth = (width / bufferLength) * 2.5;
-      const rootStyles = getComputedStyle(document.documentElement);
-      const primaryColor = rootStyles.getPropertyValue('--md-sys-color-primary').trim() || '#3b82f6';
-      
-      let barHeight;
+      // Barras alem da largura do canvas ficam fora da tela: nao precisam ser desenhadas.
+      const visibleBars = Math.min(bufferLength, Math.ceil(width / (barWidth + 1)));
+      if (framesUntilColorRefresh <= 0) {
+        const rootStyles = getComputedStyle(document.documentElement);
+        primaryColor = rootStyles.getPropertyValue('--md-sys-color-primary').trim() || '#3b82f6';
+        framesUntilColorRefresh = 30;
+      }
+      framesUntilColorRefresh -= 1;
+
+      ctx.fillStyle = primaryColor;
       let x = 0;
-      
-      for (let i = 0; i < bufferLength; i++) {
-        barHeight = dataArray[i];
-        
-        ctx.fillStyle = primaryColor;
-        ctx.globalAlpha = barHeight / 255;
-        ctx.fillRect(x, height - (barHeight / 2), barWidth, barHeight / 2);
-        
+
+      for (let i = 0; i < visibleBars; i++) {
+        const barHeight = dataArray[i];
+        if (barHeight > 0) {
+          ctx.globalAlpha = barHeight / 255;
+          ctx.fillRect(x, height - (barHeight / 2), barWidth, barHeight / 2);
+        }
         x += barWidth + 1;
       }
     };
