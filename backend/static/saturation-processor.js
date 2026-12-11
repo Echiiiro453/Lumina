@@ -1,7 +1,7 @@
 /* eslint-disable no-unused-vars */
 /**
  * Lumina Harmonic Saturation Processor v9.3
- * Three analogue-modelled saturation modes with Second-Order ADAA (Anti-Derivative Anti-Aliasing).
+ * Three analogue-modelled saturation modes with first-order ADAA (Anti-Derivative Anti-Aliasing).
  * Featuring:
  *   - Unified Global Analytical F2(x): Replaces piecewise segments and heptic blending with a single global formula using a minimax Trilogarithm (Li2) approximation.
  *   - Formal State-Space Grid Bias Model: Models the triode grid leak capacitor charge/discharge dynamics as a continuous state-space equation.
@@ -14,6 +14,10 @@
  *   - Dynamic Error Observer: Evaluates local numerical stability to gate ADAA order.
  *   - Ultra-slow Energy Conservation Loop: 2.2s time constant loudness-invariant auto-gain.
  */
+// Joelho do limitador de segurança: transparente até -1,5 dBFS, teto em -1,0 dBFS.
+const SOFT_CLIP_THRESHOLD = 0.841;
+const SOFT_CLIP_RANGE = 0.891 - 0.841;
+
 class SaturationProcessor extends AudioWorkletProcessor {
   constructor() {
     super();
@@ -23,6 +27,11 @@ class SaturationProcessor extends AudioWorkletProcessor {
     this.drive = 0.3;  // 0–1
     this.mix = 0.25; // wet/dry 0–1
     this.outputTrimGain = 1;
+    // Coeficientes fixos dos filtros, calculados uma vez na taxa real do contexto.
+    const sr = typeof sampleRate !== 'undefined' ? sampleRate : 48000;
+    this.dcBlockR = 1 - (Math.PI * 2 * 30.0) / sr;
+    this.lowShelfAlpha = Math.exp(-(2 * Math.PI * 100.0) / sr);
+    this.postDcR = 1 - (Math.PI * 2 * 20.0) / sr;
 
     this.prevX = null;     // Stored per-channel history: Float32Array(2) per channel: [x(n-1), x(n-2)]
     this.rmsIn = null;     // Short-term RMS energy tracking for input
@@ -247,7 +256,7 @@ class SaturationProcessor extends AudioWorkletProcessor {
 
         // 0. Pre-Saturation High-Pass Filter (fc ~ 30Hz)
         // Corta os subgraves que causam "fuzz" na válvula, preservando-os no Dry Signal.
-        const R = 1 - (Math.PI * 2 * 30.0) / 48000;
+        const R = this.dcBlockR;
         const dcBlockLastIn = this.dcBlockX[ch];
         this.dcBlockX[ch] = xOrigSafe;
         this.dcBlockY[ch] = xOrigSafe - dcBlockLastIn + R * this.dcBlockY[ch];
@@ -255,8 +264,7 @@ class SaturationProcessor extends AudioWorkletProcessor {
 
         // 0.5. Pre-Drive Low-Shelf (-1.5dB @ 100Hz)
         // Separação LPF 1-polo para atenuar o low-end que colide com a distorção.
-        const w0 = 2 * Math.PI * 100.0 / 48000;
-        const alpha = Math.exp(-w0);
+        const alpha = this.lowShelfAlpha;
         this.lowShelfY[ch] = (1 - alpha) * preFilter + alpha * this.lowShelfY[ch];
         const lowBand = this.lowShelfY[ch];
         const highBand = preFilter - lowBand;
@@ -434,37 +442,22 @@ class SaturationProcessor extends AudioWorkletProcessor {
 
 
         const d1 = xFeed - x1;
-        const d2 = x1 - x2;
-        const d3 = xFeed - x2;
 
         const absD1 = Math.abs(d1);
-        const absD2 = Math.abs(d2);
-        const absD3 = Math.abs(d3);
 
-        // Acceleration / Curvature parameter
-        const absD2x = Math.abs(xFeed - 2 * x1 + x2);
 
         // Scale-Normalized Adaptive Thresholds with relaxed tolerance to prevent division by zero instability
         const env = Math.abs(xFeed) + Math.abs(x1) + 1e-6;
-        const envPrev = Math.abs(x1) + Math.abs(x2) + 1e-6;
 
         const eps1 = 1e-3 * env + 1e-5;
-        const eps2 = 1e-3 * envPrev + 1e-5;
-        const eps3 = 1e-3 * env + 1e-3 * absD2x + 1e-5;
 
-        // 3. Pre-evaluate antiderivative levels (Unified F2)
-        const F2_x = this._F2_mode(xFeed);
-        const F2_x1 = this._F2_mode(x1);
-        const F2_x2 = this._F2_mode(x2);
+        // 3. Antiderivatives used by the first-order ADAA
 
         const F1_x = this._F1_mode(xFeed);
         const F1_x1 = this._F1_mode(x1);
 
         const xMid12 = 0.5 * (xFeed + x1);
-        const xMid23 = 0.5 * (x1 + x2);
 
-        const F1_mid12 = this._F1_mode(xMid12);
-        const F1_mid23 = this._F1_mode(xMid23);
 
         // 4. Compute smooth ADAA1 output path ( gates when d1 -> 0 )
         const u1 = Math.min(1.0, absD1 / eps1);
@@ -486,13 +479,21 @@ class SaturationProcessor extends AudioWorkletProcessor {
         this.rmsOut[ch] = this.rmsOut[ch] * rmsCoeff + (pureOutput * pureOutput) * (1 - rmsCoeff);
         // 6. Post-Saturation DC Blocker (fc ~ 20Hz)
         // Válvulas assimétricas geram DC bias pesado. Removemos para proteger o headroom e evitar clique no DAC.
-        const R_post = 1 - (Math.PI * 2 * 20.0) / 48000;
+        const R_post = this.postDcR;
         const postDcLastIn = this.postDcX[ch];
         this.postDcX[ch] = finalSignal;
         this.postDcY[ch] = finalSignal - postDcLastIn + R_post * this.postDcY[ch];
 
-        // Safety Soft-Clipper para proteger o DAC da placa de som
-        outCh[i] = Math.tanh(this.postDcY[ch]) * this.outputTrimGain;
+        // Limitador de segurança: não altera nada abaixo de -1,5 dBFS. O tanh antigo
+        // comprimia e distorcia o sinal inteiro, inclusive o caminho seco (mix 0).
+        const limited = this.postDcY[ch];
+        const absLimited = Math.abs(limited);
+        if (absLimited > SOFT_CLIP_THRESHOLD) {
+          const over = absLimited - SOFT_CLIP_THRESHOLD;
+          outCh[i] = Math.sign(limited) * (SOFT_CLIP_THRESHOLD + SOFT_CLIP_RANGE * Math.tanh(over / SOFT_CLIP_RANGE)) * this.outputTrimGain;
+        } else {
+          outCh[i] = limited * this.outputTrimGain;
+        }
 
         if (ch === 0) {
           this._dbgIn = (this._dbgIn || 0) + xOrigSafe * xOrigSafe;

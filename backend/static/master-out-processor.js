@@ -15,7 +15,7 @@ class MasterOutProcessor extends AudioWorkletProcessor {
     this.truePeakSq = 0;
     this.clipCount = 0;
     this.frames = 0;
-    this.sampleRate = 44100; // Will be injected or default
+    this.sampleRate = typeof sampleRate !== 'undefined' ? sampleRate : 44100;
     this.truePeakMode = 2; // Default 2x oversampling
     this.prevSamples = new Float32Array(8); // past samples per channel
     this.cpuTimeSum = 0;
@@ -186,7 +186,7 @@ class MasterOutProcessor extends AudioWorkletProcessor {
       this.avgCpuMs = this.avgCpuMs * 0.95 + elapsedMs * 0.05;
       
       // Envia telemetria ~2x por segundo
-      if (this.frames >= 44100 * 0.5) {
+      if (this.frames >= this.sampleRate * 0.5) {
         const peakAmp = Math.sqrt(this.peakSq);
         const prePeakAmp = Math.sqrt(this.prePeakSq);
         const peakDb = peakAmp > 1e-6 ? 20 * Math.log10(peakAmp) : -100;
