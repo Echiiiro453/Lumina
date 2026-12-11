@@ -69,7 +69,8 @@ class LUFSMeterProcessor extends AudioWorkletProcessor {
     for (let i = 0; i < L.length; i++) {
       const kL = this._bq(this._bq(L[i], this.s1, this.s1z[0]), this.s2, this.s2z[0]);
       const kR = this._bq(this._bq(R[i], this.s1, this.s1z[1]), this.s2, this.s2z[1]);
-      const ms = (kL * kL + kR * kR) * 0.5;
+      // BS.1770: os canais L e R pesam 1.0 cada. Fazer a média dava -3.01 dB.
+      const ms = kL * kL + kR * kR;
 
       this.sumSq -= this.buf[this.bufIdx];
       this.buf[this.bufIdx] = ms;
