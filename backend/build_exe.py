@@ -82,7 +82,8 @@ def main():
         "spotapi",
         "tls_client",
         "keyboard",
-        "yt_dlp_plugins"
+        "yt_dlp_plugins",
+        "yt_dlp_ejs"
     ]
     
     # Montar comando
@@ -103,7 +104,8 @@ def main():
         "--collect-all", "SpotipyFree",
         "--collect-all", "vosk",
         "--collect-all", "sounddevice",
-        "--collect-all", "yt_dlp_plugins"
+        "--collect-all", "yt_dlp_plugins",
+        "--collect-all", "yt_dlp_ejs"
     ]
     
     # DEFENSIVO: aborta o build se houver um cookies.txt ao lado do source. Ele poderia

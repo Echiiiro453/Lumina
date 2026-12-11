@@ -9,7 +9,7 @@ from urllib.parse import urlparse
 import yt_dlp
 import json
 
-from utils import clean_url, get_cookies_path, get_data_dir
+from utils import clean_url, get_cookies_path, get_data_dir, get_resource_path
 from magic_parsers import _spotipy_fetch
 from database import get_downloaded_ids
 from downloader import jobs
@@ -575,7 +575,7 @@ async def get_info(request: StreamDownloadRequest):
                 'writesubtitles': True,
                 'writeautomaticsub': True,
                 'js_runtimes': {
-                    'node': {},
+                    'node': {'path': get_resource_path('node.exe')} if os.path.exists(get_resource_path('node.exe')) else {},
                     'deno': {'path': os.path.join(get_data_dir(), 'deno', 'deno.exe')}
                 },
                 'remote_components': ['ejs:github']
@@ -583,9 +583,12 @@ async def get_info(request: StreamDownloadRequest):
             
             info = None
             last_err = None
-            for client in ['web_sabr', 'android_vr', 'tv_embedded', 'web_embedded', 'ios_music', 'android_music', 'tv', 'web', 'web_creator']:
+            for client in ['default', 'web_sabr', 'android_vr', 'tv_embedded', 'web_embedded', 'tv', 'web', 'web_creator']:
                 try:
-                    if client == 'web_sabr':
+                    if client == 'default':
+                        if 'extractor_args' in ydl_opts:
+                            del ydl_opts['extractor_args']
+                    elif client == 'web_sabr':
                         ydl_opts['extractor_args'] = {'youtubepot-bgutilhttp': {'base_url': ['http://127.0.0.1:4416']}, 'youtube': {'formats': ['duplicate'], 'player_client': ['web'], 'webpage_client': ['web']}}
                     elif client != 'web': 
                         ydl_opts['extractor_args'] = {'youtube': {'player_client': [client]}}

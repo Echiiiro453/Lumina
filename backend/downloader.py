@@ -277,7 +277,6 @@ def build_ydl_opts(job_id: str, request) -> Dict[str, Any]:
         'ignoreerrors': False, 
         'no_warnings': False, 
         'writethumbnail': True, 
-        'ffmpeg_location': resource_dir, 
         'postprocessors': postprocessors,
         'postprocessor_args': postprocessor_args,
         'progress_hooks': [local_progress_hook],
@@ -289,6 +288,8 @@ def build_ydl_opts(job_id: str, request) -> Dict[str, Any]:
         'extractor_args': {'youtube': {'player_client': ['tv']}},
         'concurrent_fragment_downloads': 16,
     }
+    if os.path.exists(os.path.join(resource_dir, 'ffmpeg.exe')) or os.path.exists(os.path.join(resource_dir, 'ffmpeg')):
+        ydl_opts['ffmpeg_location'] = resource_dir
     
     # Hybrid Trim Logic
     if getattr(request, 'start_time', None) or getattr(request, 'end_time', None):
@@ -364,6 +365,20 @@ def build_ydl_opts_for_strategy(job_id: str, request, strategy: dict):
         deno_dir = os.path.dirname(deno_path)
         if deno_dir not in os.environ.get("PATH", ""):
             os.environ["PATH"] = f"{deno_dir}{os.pathsep}{os.environ.get('PATH', '')}"
+
+    # Configura JS runtimes (node embutido/PATH e deno) + EJS solver para yt-dlp >= 2026
+    import shutil
+    from utils import get_resource_path
+    js_runtimes = {}
+    if deno_path and os.path.exists(deno_path):
+        js_runtimes["deno"] = {"path": deno_path}
+    bundled_node = get_resource_path("node.exe")
+    node_path = bundled_node if os.path.exists(bundled_node) else shutil.which("node")
+    if node_path:
+        js_runtimes["node"] = {"path": node_path}
+    if js_runtimes:
+        ydl_opts["js_runtimes"] = js_runtimes
+    ydl_opts["remote_components"] = ["ejs:github"]
     if 'format' in strategy:
         ydl_opts['format'] = strategy['format']
     
@@ -387,6 +402,10 @@ def build_ydl_opts_for_strategy(job_id: str, request, strategy: dict):
         ydl_opts["source_address"] = strategy.get("source_address")
 
     base_opts = build_ydl_opts(job_id, request)
+    if not client and not strategy.get("extractor_args_override"):
+        base_opts.pop("extractor_args", None)
+    if not strategy.get("use_cookies"):
+        base_opts.pop("cookiefile", None)
     base_opts.update(ydl_opts)
     
     return base_opts
@@ -394,17 +413,14 @@ def build_ydl_opts_for_strategy(job_id: str, request, strategy: dict):
 def download_with_retries(job_id: str, request):
     print(f"\n\033[1;35m[+] INICIANDO SMART DOWNLOAD:\033[0m \033[36m{request.url}\033[0m")
     strategies = [
+        {"name": "ytdlp_default", "use_cookies": True},
+        {"name": "ytdlp_default_nocookies", "use_cookies": False},
         {"name": "sabr_live", "format": "ba[protocol=sabr]+bv[protocol=sabr]/bestvideo+bestaudio/best", "use_cookies": True, "client": "web", "extractor_args_override": {'youtubepot-bgutilhttp': {'base_url': ['http://127.0.0.1:4416']}, 'youtube': {'formats': ['duplicate'], 'player_client': ['web'], 'webpage_client': ['web']}}},
         {"name": "tv_embedded", "use_cookies": True, "client": "tv_embedded"},
-        {"name": "tv_unplugged", "use_cookies": True, "client": "tv_unplugged"},
         {"name": "web_embedded", "use_cookies": True, "client": "web_embedded", "impersonate": "chrome"},
         {"name": "web_safari", "use_cookies": True, "client": "web_safari", "impersonate": "safari"},
         {"name": "web_creator", "use_cookies": True, "client": "web_creator", "impersonate": "chrome"},
-        {"name": "android_creator", "use_cookies": True, "client": "android_creator"},
-        {"name": "ios_creator", "use_cookies": True, "client": "ios_creator"},
         {"name": "android_vr", "use_cookies": True, "client": "android_vr"},
-        {"name": "ios_music", "use_cookies": True, "client": "ios_music"},
-        {"name": "android_music", "use_cookies": True, "client": "android_music"},
         {"name": "standard_web", "use_cookies": True, "client": "web", "impersonate": "chrome"},
         {"name": "tv_client", "use_cookies": True, "client": "tv"},
         {"name": "android_client", "use_cookies": True, "client": "android"},
