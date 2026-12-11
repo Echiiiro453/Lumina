@@ -49,7 +49,7 @@ async def retry_download(req: RetryRequest):
     dreq = DownloadRequest(url=url, playlist_id=req.playlist_id, video_id=req.video_id, title=rec.get("title"))
     job_id = str(uuid.uuid4())
     jobs[job_id] = JobState(id=job_id, status="queued", progress=0.0, created_at=time.time(), title=rec.get("title"))
-    add_job_to_queue(job_id, dreq.json())
+    add_job_to_queue(job_id, dreq.model_dump_json())
     await download_queue.put((job_id, dreq))
     return {"status": "ok", "job_id": job_id}
 
@@ -59,7 +59,7 @@ async def enqueue_download(req: DownloadRequest):
     req.url = clean_url(req.url)
     job_id = str(uuid.uuid4())
     jobs[job_id] = JobState(id=job_id, status="queued", progress=0.0, created_at=time.time(), title=req.title)
-    add_job_to_queue(job_id, req.json())
+    add_job_to_queue(job_id, req.model_dump_json())
     await download_queue.put((job_id, req))
     return {"job_id": job_id}
 
