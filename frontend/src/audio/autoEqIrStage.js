@@ -42,8 +42,10 @@ export function createAutoEqIrStage(audioCtx) {
   wetGain.gain.value = 0.0;
 
   // Topologia fixa — estas ligações nunca são desconectadas
+  // O preamp de segurança vale só para o caminho da IR. O caminho seco é o áudio
+  // original: nas intensidades parciais ele não deve ser atenuado pelo preamp.
+  input.connect(dryGain);
   input.connect(preGain);
-  preGain.connect(dryGain);
   dryGain.connect(output);
   wetGain.connect(output); // permanente: wetGain → output sempre existe, só o gain varia
   // A ramificação do convolver (preGain → convolver → wetGain) é conectada ao carregar o WAV
