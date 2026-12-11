@@ -7,13 +7,25 @@ import urllib.request
 import time
 
 # Lazy load so they don't break main.py if missing on a user's PC before building
-try:
-    import sounddevice as sd
-    from vosk import Model, KaldiRecognizer
-except ImportError:
-    sd = None
-    Model = None
-    KaldiRecognizer = None
+sd = None
+Model = None
+KaldiRecognizer = None
+
+
+def load_audio_dependencies():
+    """Importa sounddevice e vosk na primeira vez que a voz e usada.
+
+    Devolve False se alguma dependencia estiver faltando.
+    """
+    global sd, Model, KaldiRecognizer
+    if sd is None:
+        try:
+            import sounddevice
+            from vosk import KaldiRecognizer, Model as VoskModel
+        except ImportError:
+            return False
+        sd, Model, KaldiRecognizer = sounddevice, VoskModel, KaldiRecognizer
+    return True
 
 MODEL_URL = "https://alphacephei.com/vosk/models/vosk-model-small-pt-0.3.zip"
 MODEL_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "models", "vosk-model-small-pt-0.3")
@@ -54,7 +66,7 @@ class VoiceEngine:
         self.audio_queue.put(bytes(indata))
 
     def _recognize_loop(self):
-        if sd is None or Model is None or KaldiRecognizer is None:
+        if not load_audio_dependencies():
             print("[Voice] Dependências de voz (sounddevice/vosk) não instaladas.")
             self.is_running = False
             return

@@ -17,15 +17,25 @@ import tempfile
 import zipfile
 import threading
 
-# EXPERIMENTAL: Forçando importação para o PyInstaller rastrear o Demucs/Shazam
+# O registro de tipos de arquivo continua na inicializacao: o modulo so define funcoes.
 try:
-    import demucs
-    import torch
-    import torchaudio
-    import shazamio
     import register_windows
 except ImportError:
     pass
+
+
+def _optional_ai_imports():
+    """Nunca e chamada: mantem os imports visiveis ao PyInstaller sem paga-los no inicio.
+
+    demucs, torch e torchaudio (Studio) e shazamio (Shazam Lab) custavam cerca de
+    3.5 s e boa parte da memoria ao iniciar, embora o Demucs rode em outro
+    processo. O build_exe.py tambem coleta esses pacotes com --collect-all.
+    """
+    import demucs  # noqa: F401
+    import torch  # noqa: F401
+    import torchaudio  # noqa: F401
+    import shazamio  # noqa: F401
+
 
 # SECRET CLI INTERCEPT FOR DEMUCS:
 # This allows the compiled Lumina.exe to act as the "demucs" CLI
