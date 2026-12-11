@@ -327,6 +327,33 @@ def test_voice_dependencies_load_on_first_use(monkeypatch):
     assert voice_engine.Model is object and voice_engine.KaldiRecognizer is object
 
 
+# ── Processadores de áudio ─────────────────────────────────────────────────────
+
+
+def test_audio_processors_match_reference_responses():
+    """Roda tests/manual/dsp-processors-check.mjs: cada AudioWorklet é executado com
+    sinais conhecidos e comparado com a resposta de referência (reverb, crossover,
+    loudness, graves em mono, saturação e tetos de segurança).
+    """
+    import shutil
+    import subprocess
+
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("node não instalado")
+    script = BACKEND_DIR.parent / "tests" / "manual" / "dsp-processors-check.mjs"
+    result = subprocess.run(
+        [node, str(script)],
+        cwd=BACKEND_DIR.parent,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=180,
+    )
+    assert result.returncode == 0, (result.stdout + result.stderr)[-1500:]
+
+
 # ── Miniplayer e Discord Rich Presence ─────────────────────────────────────────
 
 
