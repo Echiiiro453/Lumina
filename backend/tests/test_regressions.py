@@ -330,7 +330,8 @@ def test_voice_dependencies_load_on_first_use(monkeypatch):
 # ── Processadores de áudio ─────────────────────────────────────────────────────
 
 
-def test_audio_processors_match_reference_responses():
+@pytest.mark.parametrize("script_name", ["dsp-processors-check.mjs", "loudness-check.mjs"])
+def test_audio_processors_match_reference_responses(script_name):
     """Roda tests/manual/dsp-processors-check.mjs: cada AudioWorklet é executado com
     sinais conhecidos e comparado com a resposta de referência (reverb, crossover,
     loudness, graves em mono, saturação e tetos de segurança).
@@ -341,7 +342,7 @@ def test_audio_processors_match_reference_responses():
     node = shutil.which("node")
     if not node:
         pytest.skip("node não instalado")
-    script = BACKEND_DIR.parent / "tests" / "manual" / "dsp-processors-check.mjs"
+    script = BACKEND_DIR.parent / "tests" / "manual" / script_name
     result = subprocess.run(
         [node, str(script)],
         cwd=BACKEND_DIR.parent,

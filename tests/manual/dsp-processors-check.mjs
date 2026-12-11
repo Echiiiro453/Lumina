@@ -144,6 +144,29 @@ const check = (name, condition, detail) => {
     `L ${half[0].toFixed(4)} (esperado 0.4250), R ${half[1].toFixed(4)} (esperado 0.2500)`);
 }
 
+// 1b. Reverb: a redução automática é temporária e não altera o valor do controle.
+{
+  const instance = make('room-telemetry', 'room-telemetry-processor.js', [
+    { wetMix: 0.2, wetWidth: 1.0, active: true },
+    { type: 'setTelemetryEnabled', enabled: false },
+  ]);
+  const feed = (seconds, wetSign) => {
+    const blocks = Math.round((seconds * SR) / BLOCK);
+    for (let index = 0; index < blocks; index++) {
+      const dry = [new Float32Array(BLOCK).fill(0.5), new Float32Array(BLOCK).fill(0.5)];
+      const wet = [new Float32Array(BLOCK).fill(0.5), new Float32Array(BLOCK).fill(0.5 * wetSign)];
+      const out = [new Float32Array(BLOCK), new Float32Array(BLOCK)];
+      instance.process([dry, wet], [out]);
+    }
+  };
+  feed(1.5, -1); // reverb em contrafase: a soma em mono perde nível
+  const ducked = instance.duckFactor;
+  feed(2.0, 1);
+  check('reverb: a redução automática é temporária e não altera o controle',
+    ducked < 0.9 && instance.duckFactor > 0.99 && instance.wetMix === 0.2,
+    `redução após trecho crítico ${ducked.toFixed(3)}, de volta para ${instance.duckFactor.toFixed(3)}, controle ${instance.wetMix.toFixed(2)}`);
+}
+
 // 2. Spectral Glue: sem compressão, o crossover deve ser transparente.
 {
   const instance = make('spectral-glue', 'spectral-glue-processor.js', [
