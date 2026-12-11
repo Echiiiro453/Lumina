@@ -126,4 +126,4 @@ async def check_subscriptions():
 
 def start_monitor():
     loop = asyncio.get_event_loop()
-    loop.create_task(check_subscriptions())
+    return loop.create_task(check_subscriptions())

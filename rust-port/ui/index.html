@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="pt-BR">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="color-scheme" content="dark">
+    <title>Lumina Rust</title>
+    <link rel="stylesheet" href="/app.css">
+    <script type="module" src="/app.js"></script>
+  </head>
+  <body>
+    <header class="masthead">
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true">♫</span>
+        <h1>Lumina <span>Rust</span></h1>
+      </div>
+    </header>
+
+    <main>
+      <section class="card ingest" aria-labelledby="ingest-title">
+        <div>
+          <h2 id="ingest-title">Adicionar à biblioteca</h2>
+          <form id="download-form" class="download-form">
+            <label class="link">Link da mídia
+              <input name="url" type="url" placeholder="https://…" required>
+            </label>
+            <label>Formato
+              <select name="format">
+                <option value="mp3">MP3</option>
+                <option value="m4a">M4A</option>
+                <option value="mp4">MP4</option>
+              </select>
+            </label>
+            <button class="primary" type="submit">Baixar</button>
+          </form>
+        </div>
+        <form id="import-form" class="import-form">
+          <label for="media-file">Arquivo deste computador</label>
+          <input id="media-file" name="file" type="file" accept=".mp3,.m4a,.wav,.flac,.ogg,.opus,.mp4,.webm" required>
+          <button type="submit">Importar</button>
+        </form>
+        <p id="notice" role="status" hidden></p>
+      </section>
+
+      <section class="card library" aria-labelledby="library-title">
+        <header>
+          <h2 id="library-title">Biblioteca</h2>
+          <label class="favorite-filter"><input id="only-favorites" type="checkbox"> Só favoritos</label>
+        </header>
+        <ul id="tracks" class="rows"></ul>
+        <p class="empty" id="library-empty">Nenhuma mídia na biblioteca.</p>
+      </section>
+
+      <section class="card queue" aria-labelledby="queue-title">
+        <header><h2 id="queue-title">Fila</h2></header>
+        <ul id="jobs" class="rows"></ul>
+        <p class="empty" id="queue-empty">Nenhum download nesta sessão.</p>
+      </section>
+
+      <section class="card player" id="player" aria-labelledby="player-title" hidden>
+        <h2 id="player-title"></h2>
+        <div id="media"></div>
+      </section>
+    </main>
+  </body>
+</html>

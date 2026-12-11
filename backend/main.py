@@ -2,6 +2,7 @@ from fastapi import FastAPI, HTTPException, Request, File, UploadFile, WebSocket
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, FileResponse, HTMLResponse
 from fastapi.middleware.cors import CORSMiddleware
+from starlette.middleware.trustedhost import TrustedHostMiddleware
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 from typing import Optional, List
@@ -59,6 +60,7 @@ from dataclasses import asdict
 from utils import get_base_dir, get_resource_path, get_data_dir, get_downloads_dir, get_cookies_path
 from database import init_db, get_conn, get_downloaded_ids, mark_missing_db, get_download_record, sync_db_with_disk, add_favorite, remove_favorite, get_favorites, is_favorite
 from voice_engine import VoiceEngine
+from websocket_manager import manager
 from downloader import jobs, download_queue, worker_loop, MAX_CONCURRENT_DOWNLOADS, JobState
 from urllib.parse import urlparse
 
@@ -81,48 +83,51 @@ async def _http_exception_handler(request: Request, exc: HTTPException):
 from routers.downloads import router as downloads_router
 from routers.library import router as library_router
 from routers.settings import router as settings_router
-from routers.mobile import router as mobile_router
+from routers.mobile import MOBILE_SYNC_PORT, mobile_router, router as mobile_desktop_router
 from routers.studio import router as studio_router
 from routers.stream import router as stream_router
 
 app.include_router(downloads_router)
 app.include_router(library_router)
 app.include_router(settings_router)
-app.include_router(mobile_router)
+app.include_router(mobile_desktop_router)
 app.include_router(studio_router)
 app.include_router(stream_router)
 
 
-origins = ["http://localhost:5173", "http://localhost:3000", "http://localhost:8000", "*"]
+desktop_origins = [
+    f"http://{host}:{port}"
+    for host in ("localhost", "127.0.0.1", "[::1]")
+    for port in (3000, 5173, 8000)
+]
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=origins,
+    allow_origins=desktop_origins,
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
 )
+app.add_middleware(TrustedHostMiddleware, allowed_hosts=["localhost", "127.0.0.1"])
 
-class ConnectionManager:
-    def __init__(self):
-        self.active_connections: list[WebSocket] = []
 
-    async def connect(self, websocket: WebSocket):
-        await websocket.accept()
-        self.active_connections.append(websocket)
+@app.middleware("http")
+async def restrict_desktop_writes(request: Request, call_next):
+    origin = request.headers.get("origin")
+    if request.method not in ("GET", "HEAD", "OPTIONS") and origin is not None and origin not in desktop_origins:
+        return JSONResponse({"detail": "Origem não autorizada"}, status_code=403)
+    return await call_next(request)
 
-    def disconnect(self, websocket: WebSocket):
-        if websocket in self.active_connections:
-            self.active_connections.remove(websocket)
 
-    async def broadcast_json(self, data: dict):
-        for connection in self.active_connections:
-            try:
-                await connection.send_json(data)
-            except:
-                pass
+mobile_app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
+mobile_app.add_exception_handler(HTTPException, _http_exception_handler)
+mobile_app.include_router(mobile_router)
 
-manager = ConnectionManager()
+
+async def desktop_and_mobile_app(scope, receive, send):
+    # Uvicorn supplies the local socket address, independent of Host and forwarded headers.
+    target = mobile_app if scope["type"] != "lifespan" and scope["server"][1] == MOBILE_SYNC_PORT else app
+    await target(scope, receive, send)
 
 # --- VOICE ENGINE INTEGRATION ---
 import asyncio
@@ -142,7 +147,7 @@ voice_engine = VoiceEngine(on_voice_command)
 # --------------------------------
 
 
-APP_VERSION = "4.1.0"
+APP_VERSION = "4.2.0"
 GITHUB_REPO = "Echiiiro453/youtubeMusicDownload"
 
 log_buffer = collections.deque(maxlen=500)
@@ -256,6 +261,11 @@ async def check_update():
         return {"update_available": False, "error": str(e)}
 @app.websocket("/ws")
 async def websocket_endpoint(websocket: WebSocket):
+    origin = websocket.headers.get("origin")
+    if origin is not None and origin not in desktop_origins:
+        await websocket.close(code=1008)
+        return
+
     await manager.connect(websocket)
     import os
     if "LUMINA_INITIAL_FILE" in os.environ:
@@ -278,6 +288,7 @@ async def ws_broadcast_loop():
             await manager.broadcast_json(jobs_data)
 
 bgutil_process = None
+background_tasks: List[asyncio.Task] = []
 
 @app.on_event("startup")
 async def startup_event():
@@ -337,13 +348,15 @@ async def startup_event():
     # com limite=1). Agora o nº de workers acompanha o limite configurado.
     worker_count = effective_concurrency
     for _ in range(worker_count):
-        asyncio.create_task(worker_loop())
-    asyncio.create_task(ws_broadcast_loop())
+        background_tasks.append(asyncio.create_task(worker_loop()))
+    background_tasks.append(asyncio.create_task(ws_broadcast_loop()))
     
     # Start Playlist Monitor
     try:
         import subscriptions
-        subscriptions.start_monitor()
+        monitor_task = subscriptions.start_monitor()
+        if monitor_task:
+            background_tasks.append(monitor_task)
         print("[Startup] Playlist Monitor started")
     except Exception as e:
         print(f"[Startup] Error starting Playlist Monitor: {e}")
@@ -371,6 +384,11 @@ async def startup_event():
 @app.on_event("shutdown")
 async def shutdown_event():
     global bgutil_process
+    for task in background_tasks:
+        task.cancel()
+    if background_tasks:
+        await asyncio.gather(*background_tasks, return_exceptions=True)
+        background_tasks.clear()
     if bgutil_process:
         try:
             bgutil_process.terminate()
@@ -1500,4 +1518,4 @@ if os.path.exists(static_dir):
 if __name__ == "__main__":
     import uvicorn
     # Start FastAPI server on port 8000, disabling access logs to prevent console spam
-    uvicorn.run("main:app", host="127.0.0.1", port=8000, log_level="info", access_log=False)
+    uvicorn.run("main:app", host="127.0.0.1", port=8000, log_level="info", access_log=False, proxy_headers=False)

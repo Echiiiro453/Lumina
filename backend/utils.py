@@ -24,6 +24,12 @@ def get_resource_path(relative_path):
     return relative_path
 
 def get_data_dir():
+    override = os.environ.get('LUMINA_DATA_DIR')
+    if override:
+        path = os.path.abspath(override)
+        os.makedirs(path, exist_ok=True)
+        return path
+
     try:
         from com.chaquo.python import Python
         context = Python.getPlatform().getApplication()

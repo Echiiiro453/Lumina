@@ -4,6 +4,7 @@ import webview
 import os
 import sys
 import io
+import socket
 
 # [CORREÇÃO CRÍTICA] Força o stdout e stderr a aceitarem UTF-8 (Emojis/Caracteres Especiais)
 # Isso impede o erro fatal de "charmap codec can't encode character" quando o app roda sem console (windowed)
@@ -51,12 +52,14 @@ if len(sys.argv) > 1 and not sys.argv[1].startswith('--'):
             os.environ["LUMINA_INITIAL_FILE"] = file_path
 
 def ensure_firewall_rule():
-    """Cria automaticamente uma regra de firewall para a porta 8000 (Mobile Sync).
+    """Permite o Mobile Sync na sub-rede local do Windows.
     Silencioso — não mostra nada para o usuário se já existir ou se falhar."""
+    if sys.platform != 'win32':
+        return
+
     import subprocess
-    import sys
-    rule_name = "AppMusica Mobile Sync"
-    cflags = getattr(subprocess, 'CREATE_NO_WINDOW', 0x08000000) if sys.platform == 'win32' else 0
+    rule_name = f"Lumina Mobile Sync ({main.MOBILE_SYNC_PORT})"
+    cflags = getattr(subprocess, 'CREATE_NO_WINDOW', 0x08000000)
     try:
         # Checa se a regra já existe
         check = subprocess.run(
@@ -68,16 +71,13 @@ def ensure_firewall_rule():
             subprocess.run(
                 ["netsh", "advfirewall", "firewall", "add", "rule",
                  f"name={rule_name}", "dir=in", "action=allow",
-                 "protocol=TCP", "localport=8000"],
+                 "protocol=TCP", f"localport={main.MOBILE_SYNC_PORT}", "remoteip=localsubnet"],
                 capture_output=True, timeout=5, creationflags=cflags
             )
     except Exception:
         pass  # Falha silenciosa — não bloqueia o startup do app
 
 def run_server():
-    # Libera automaticamente a porta 8000 no firewall para Mobile Sync funcionar
-    ensure_firewall_rule()
-
     # Se estiver rodando como EXE compilado, injeta a pasta oculta (_MEIPASS) no PATH do Windows
     # Isso garante que node.exe, ffmpeg.exe e aria2c.exe sejam encontrados magicamente pelo yt-dlp.
     resource_dir = os.path.dirname(os.path.abspath(__file__))
@@ -90,7 +90,19 @@ def run_server():
     os.environ["PATH"] = resource_dir + os.pathsep + os.environ.get("PATH", "")
 
     try:
-        uvicorn.run(main.app, host="0.0.0.0", port=8000, reload=False, log_level="warning")
+        with socket.socket() as desktop_socket, socket.socket() as mobile_socket:
+            desktop_socket.bind(("127.0.0.1", 8000))
+            sockets = [desktop_socket]
+            try:
+                mobile_socket.bind(("0.0.0.0", main.MOBILE_SYNC_PORT))
+            except OSError as exc:
+                print(f"Mobile Sync indisponível: {exc}")
+            else:
+                sockets.append(mobile_socket)
+                ensure_firewall_rule()
+
+            config = uvicorn.Config(main.desktop_and_mobile_app, log_level="warning", proxy_headers=False)
+            uvicorn.Server(config).run(sockets=sockets)
     except Exception as e:
         import traceback
         with open("UvicornCrash.log", "w") as f:
@@ -98,7 +110,6 @@ def run_server():
             f.write(traceback.format_exc())
 
 import time
-import socket
 
 def wait_and_load(window):
     # Polling the local port until uvicorn is ready

@@ -1,4 +1,4 @@
-from fastapi import APIRouter, HTTPException, Request, BackgroundTasks
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request
 from fastapi.responses import HTMLResponse, FileResponse
 from pydantic import BaseModel
 from typing import List, Optional
@@ -12,8 +12,11 @@ import zipfile
 
 from utils import get_downloads_dir
 from websocket_manager import manager
+from routers.stream import SearchRequest, search_youtube
 
 router = APIRouter()
+mobile_router = APIRouter()
+MOBILE_SYNC_PORT = 8001
 
 mobile_tokens = {} # token -> {"expires_at": float, "approved": bool, "device_name": str}
 
@@ -25,49 +28,57 @@ def api_mobile_token_create():
     return {"token": token}
 
 @router.get("/api/mobile/token/status")
+@mobile_router.get("/api/mobile/token/status")
 def api_mobile_token_status(token: str):
-    import time
-    if token not in mobile_tokens:
+    tdata = mobile_tokens.get(token)
+    if tdata is None:
         raise HTTPException(status_code=404, detail="Token not found")
-    tdata = mobile_tokens[token]
     if time.time() > tdata["expires_at"]:
-        del mobile_tokens[token]
+        mobile_tokens.pop(token, None)
         raise HTTPException(status_code=400, detail="Token expired")
     return {"approved": tdata["approved"], "device_name": tdata["device_name"]}
 
 @router.post("/api/mobile/token/approve")
 def api_mobile_token_approve(token: str):
-    if token not in mobile_tokens:
+    tdata = mobile_tokens.get(token)
+    if tdata is None:
         raise HTTPException(status_code=404, detail="Token not found")
-    mobile_tokens[token]["approved"] = True
+    if time.time() > tdata["expires_at"]:
+        mobile_tokens.pop(token, None)
+        raise HTTPException(status_code=400, detail="Token expired")
+    if not tdata["device_name"]:
+        raise HTTPException(status_code=400, detail="Aguardando conexão do celular")
+    tdata["approved"] = True
     return {"status": "ok"}
 
 def verify_mobile_token(token: str):
-    import time
-    if not token or token not in mobile_tokens:
+    tdata = mobile_tokens.get(token)
+    if tdata is None:
         raise HTTPException(status_code=403, detail="Acesso negado: Token invalido ou ausente")
-    tdata = mobile_tokens[token]
     if time.time() > tdata["expires_at"]:
-        del mobile_tokens[token]
+        mobile_tokens.pop(token, None)
         raise HTTPException(status_code=403, detail="Acesso negado: Token expirado")
     if not tdata["approved"]:
         raise HTTPException(status_code=403, detail="Acesso negado: Aguardando aprovacao no PC")
 
 def get_local_ip():
     try:
-        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-        s.connect(("8.8.8.8", 80))
-        ip = s.getsockname()[0]
-        s.close()
-        return ip
-    except Exception:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+            sock.connect(("8.8.8.8", 80))
+            return sock.getsockname()[0]
+    except OSError:
         return "127.0.0.1"
 
 @router.get("/api/network/ip")
 def api_network_ip():
-    return {"ip": get_local_ip()}
+    return {"ip": get_local_ip(), "mobile_port": MOBILE_SYNC_PORT}
 
-@router.get("/api/downloads/list")
+@mobile_router.post("/api/mobile/search", dependencies=[Depends(verify_mobile_token)])
+async def api_mobile_search(request: SearchRequest):
+    return await search_youtube(request)
+
+
+@mobile_router.get("/api/downloads/list")
 def api_downloads_list(token: str = None):
     verify_mobile_token(token)
     try:
@@ -124,7 +135,7 @@ def create_zip_job(job_id, files_to_zip):
         zip_jobs[job_id]["status"] = "error"
         zip_jobs[job_id]["error"] = str(e)
 
-@router.post("/api/downloads/zip/start")
+@mobile_router.post("/api/downloads/zip/start")
 def api_downloads_zip_start(req: ZipRequest, token: str = None):
     verify_mobile_token(token)
     if not req.files:
@@ -143,7 +154,7 @@ def api_downloads_zip_start(req: ZipRequest, token: str = None):
     t.start()
     return {"job_id": job_id}
 
-@router.get("/api/downloads/zip/status/{job_id}")
+@mobile_router.get("/api/downloads/zip/status/{job_id}")
 def api_downloads_zip_status(job_id: str, token: str = None):
     verify_mobile_token(token)
     if job_id not in zip_jobs:
@@ -151,7 +162,7 @@ def api_downloads_zip_status(job_id: str, token: str = None):
     return zip_jobs[job_id]
 
 
-@router.get("/api/downloads/zip/download/{job_id}")
+@mobile_router.get("/api/downloads/zip/download/{job_id}")
 def api_downloads_zip_download(job_id: str, background_tasks: BackgroundTasks, token: str = None):
     verify_mobile_token(token)
     if job_id not in zip_jobs:
@@ -185,7 +196,7 @@ class MobileDownloadRequest(BaseModel):
     title: Optional[str] = None
     thumbnail: Optional[str] = None
 
-@router.post("/api/mobile/download")
+@mobile_router.post("/api/mobile/download")
 async def api_mobile_download(req: MobileDownloadRequest, token: str = None):
     verify_mobile_token(token)
     
@@ -200,13 +211,12 @@ async def api_mobile_download(req: MobileDownloadRequest, token: str = None):
     })
     return {"status": "ok"}
 
-@router.get("/api/mobile", response_class=HTMLResponse)
+@mobile_router.get("/api/mobile", response_class=HTMLResponse)
 def mobile_ui(request: Request, token: str = None):
-    import time
     # Check if token is valid (even if not approved yet, we allow rendering the UI so the UI can do polling)
-    if not token or token not in mobile_tokens:
+    tdata = mobile_tokens.get(token)
+    if tdata is None:
         return HTMLResponse("<h1>Acesso Negado: Token inválido ou ausente. Leia o QR Code novamente.</h1>", status_code=403)
-    tdata = mobile_tokens[token]
     if time.time() > tdata["expires_at"]:
         return HTMLResponse("<h1>Acesso Negado: Sessão expirada (5 minutos). Leia o QR Code novamente.</h1>", status_code=403)
         
@@ -219,7 +229,7 @@ def mobile_ui(request: Request, token: str = None):
         elif "Macintosh" in ua: name = "MacBook"
         elif "Windows" in ua: name = "Windows PC"
         else: name = "Celular"
-        mobile_tokens[token]["device_name"] = name
+        tdata["device_name"] = name
 
     html = """
     <!DOCTYPE html>
@@ -412,7 +422,7 @@ def mobile_ui(request: Request, token: str = None):
                 
                 searchResults.innerHTML = '<div class="empty-state"><div class="spinner" style="margin:0 auto;"></div><br>Buscando...</div>';
                 try {
-                    const res = await fetch('/search', {
+                    const res = await fetch('/api/mobile/search?token=' + token, {
                         method: 'POST',
                         headers: {'Content-Type': 'application/json'},
                         body: JSON.stringify({query: q, limit: 10})
