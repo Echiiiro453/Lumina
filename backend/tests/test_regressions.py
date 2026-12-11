@@ -8,8 +8,12 @@ com o Discord Rich Presence. Rodam offline, com dados em pasta temporária
 (fixture ``isolated_data``).
 """
 
+import ast
 import os
 import re
+import subprocess
+import sys
+import types
 from pathlib import Path
 
 import pytest
@@ -266,6 +270,61 @@ def test_paths_outside_the_library_are_rejected(client, tmp_path, monkeypatch):
 
     response = client.post("/api/convert", json={"input_path": str(outside), "output_format": "mp3"})
     assert response.status_code == 400
+
+
+# ── Inicialização do backend ───────────────────────────────────────────────────
+
+AI_PACKAGES = {"torch", "torchaudio", "demucs", "shazamio", "sounddevice", "vosk"}
+
+
+def test_backend_loads_without_ai_libraries(isolated_data):
+    """Studio, Shazam e voz só carregam quando usados.
+
+    É isso que mantém a inicialização em cerca de 2 s e 60 MB, em vez de
+    6 s e 250 MB com torch, torchaudio e demucs importados no início.
+    """
+    code = (
+        "import sys; sys.modules['keyboard'] = None\n"
+        "import main\n"
+        f"loaded = sorted({{m.split('.')[0] for m in sys.modules}} & {AI_PACKAGES!r})\n"
+        "print(loaded)\n"
+    )
+    result = subprocess.run(
+        [sys.executable, "-c", code],
+        cwd=BACKEND_DIR,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=120,
+    )
+    assert result.returncode == 0, result.stderr[-500:]
+    assert ast.literal_eval(result.stdout.strip().splitlines()[-1]) == []
+
+
+def test_voice_dependencies_load_on_first_use(monkeypatch):
+    import voice_engine
+
+    monkeypatch.setattr(voice_engine, "sd", None)
+    monkeypatch.setattr(voice_engine, "Model", None)
+    monkeypatch.setattr(voice_engine, "KaldiRecognizer", None)
+
+    # Sem as bibliotecas instaladas: avisa e segue sem quebrar.
+    monkeypatch.setitem(sys.modules, "sounddevice", None)
+    monkeypatch.setitem(sys.modules, "vosk", None)
+    assert voice_engine.load_audio_dependencies() is False
+    assert voice_engine.sd is None
+
+    # Com as bibliotecas disponíveis: carrega uma vez e reusa.
+    sounddevice = types.ModuleType("sounddevice")
+    vosk = types.ModuleType("vosk")
+    vosk.Model = object
+    vosk.KaldiRecognizer = object
+    monkeypatch.setitem(sys.modules, "sounddevice", sounddevice)
+    monkeypatch.setitem(sys.modules, "vosk", vosk)
+    assert voice_engine.load_audio_dependencies() is True
+    assert voice_engine.sd is sounddevice
+    assert voice_engine.Model is object and voice_engine.KaldiRecognizer is object
 
 
 # ── Miniplayer e Discord Rich Presence ─────────────────────────────────────────
