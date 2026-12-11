@@ -98,6 +98,14 @@ class RoomTelemetryProcessor extends AudioWorkletProcessor {
     for (let i = 0; i < size; i++) {
       let dL = 0.0, dR = 0.0;
       let wL = 0.0, wR = 0.0;
+      // A largura estéreo da reverb compara L com R: as duas amostras precisam ser
+      // lidas antes do cálculo. Antes eram lidas só depois, e a reverb sumia em estéreo.
+      if (output.length > 1) {
+        const wetLeft = this._getChannel(wet, 0);
+        const wetRight = this._getChannel(wet, 1);
+        wL = wetLeft ? wetLeft[i] : 0.0;
+        wR = wetRight ? wetRight[i] : 0.0;
+      }
       let yL = 0.0, yR = 0.0;
       
       for (let ch = 0; ch < output.length; ch++) {
