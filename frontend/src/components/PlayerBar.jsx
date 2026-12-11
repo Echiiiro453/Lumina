@@ -7,6 +7,7 @@ import { EqualizerModal } from './EqualizerModal';
 import { EQ_PRESETS, EQ_BANDS } from './equalizerConstants';
 import { AudioDiagnosticsPanel } from './AudioDiagnosticsPanel';
 import { getAutoCalibrationProfile, SEEK_TEMP_HEADROOM_DB } from '../audio/presets/autoCalibrationProfiles';
+import { measureIntegratedLoudness } from '../audio/loudness';
 import { logToCMD } from './playerConstants';
 import {
   createAutoEqIrStage,
@@ -101,28 +102,14 @@ const loadIR = async (audioCtx, preset) => {
 };
 
 
+// Loudness integrada em LUFS (ITU-R BS.1770): é a unidade dos alvos do
+// nivelamento. A medição antiga usava RMS simples e ficava cerca de 3 dB fora.
 function analyzeTrackLoudness(audioBuffer) {
-  const EPS = 1e-12;
-  const channels = audioBuffer.numberOfChannels;
-  const length = audioBuffer.length;
-  let peak = 0;
-  let sumSquares = 0;
-  let count = 0;
-  for (let ch = 0; ch < channels; ch++) {
-    const data = audioBuffer.getChannelData(ch);
-    for (let i = 0; i < length; i++) {
-      const x = data[i];
-      peak = Math.max(peak, Math.abs(x));
-      if (Math.abs(x) > 0.0005) {
-        sumSquares += x * x;
-        count++;
-      }
-    }
+  const channels = [];
+  for (let ch = 0; ch < audioBuffer.numberOfChannels; ch++) {
+    channels.push(audioBuffer.getChannelData(ch));
   }
-  const rms = Math.sqrt(sumSquares / Math.max(count, 1));
-  const loudnessDb = 20 * Math.log10(Math.max(rms, EPS));
-  const peakDb = 20 * Math.log10(Math.max(peak, EPS));
-  return { loudnessDb, peakDb };
+  return measureIntegratedLoudness(channels, audioBuffer.sampleRate);
 }
 
 function calculateReplayGain({
@@ -1584,7 +1571,7 @@ export function PlayerBar({ currentSong, onClose, onFinish, onNext, onPrev, isSh
             // Log de telemetria a cada 5 segundos para não floodar o CMD
             const now = Date.now();
             if (now - lastLufsLogTime > 5000) {
-              logToCMD("LUFS", `Nível de LUFS Integrado: ${val} dB`, val < -10 ? "success" : "warn");
+              logToCMD("LUFS", `Loudness momentânea: ${val} LUFS`, val < -10 ? "success" : "warn");
               lastLufsLogTime = now;
             }
           }
