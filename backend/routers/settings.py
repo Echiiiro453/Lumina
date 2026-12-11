@@ -122,6 +122,41 @@ def set_lastfm(body: dict):
         conn = get_conn()
         cur = conn.cursor()
         cur.execute("INSERT OR REPLACE INTO app_settings (key, value) VALUES ('lastfm_username', ?)", (username,))
+        conn.commit()
+        conn.close()
+        return {"status": "ok", "username": username}
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+@router.get("/api/settings/miniplayer_hotkey")
+def get_miniplayer_hotkey():
+    try:
+        conn = get_conn()
+        cur = conn.cursor()
+        cur.execute("SELECT value FROM app_settings WHERE key = 'miniplayer_hotkey'")
+        row = cur.fetchone()
+        conn.close()
+        return {"hotkey": row["value"] if row else "ctrl+shift+m"}
+    except Exception:
+        return {"hotkey": "ctrl+shift+m"}
+
+@router.post("/api/settings/miniplayer_hotkey")
+def set_miniplayer_hotkey(body: dict):
+    hotkey = str(body.get("hotkey", "ctrl+shift+m")).strip().lower()
+    if not hotkey:
+        raise HTTPException(status_code=400, detail="Hotkey inválida")
+    try:
+        conn = get_conn()
+        cur = conn.cursor()
+        cur.execute("INSERT OR REPLACE INTO app_settings (key, value) VALUES ('miniplayer_hotkey', ?)", (hotkey,))
+        conn.commit()
+        conn.close()
+        try:
+            import main as app_main
+            app_main.current_miniplayer_hotkey = hotkey
+        except Exception:
+            pass
+        return {"status": "ok", "hotkey": hotkey}
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 
