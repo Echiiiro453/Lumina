@@ -82,7 +82,9 @@ class SpectralGlueProcessor extends AudioWorkletProcessor {
       stateL[1] = 2 * vlp_L - stateL[1];
       
       const lowL = vlp_L;
-      const highL = -vhp_L;
+      // Banda aguda = entrada - banda grave: o complemento exato do filtro.
+      // O -vhp antigo invertia a fase e criava um aumento de ~3 dB em 200 Hz.
+      const highL = L - vlp_L;
       
       const stateR = this.crossState[1];
       const vhp_R = (R - (this.g + this.k) * stateR[0] - stateR[1]) / this.D;
@@ -92,7 +94,7 @@ class SpectralGlueProcessor extends AudioWorkletProcessor {
       stateR[1] = 2 * vlp_R - stateR[1];
       
       const lowR = vlp_R;
-      const highR = -vhp_R;
+      const highR = R - vlp_R;
       
       // 2. Correlation Tracking na banda de média/alta frequência
       this.covLR = 0.999 * this.covLR + 0.001 * (highL * highR);
