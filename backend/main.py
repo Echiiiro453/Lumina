@@ -990,43 +990,6 @@ async def spectral_analysis(req: SpectralAnalysisRequest):
         raise HTTPException(status_code=500, detail=str(e))
 
 
-
-
-class MiniplayerStateRequest(BaseModel):
-    title: str
-    artist: str
-    cover_url: str = ""
-    isPlaying: bool
-    progress: float = 0.0
-    duration: float = 0.0
-
-# Global miniplayer state
-_current_miniplayer_state = {}
-
-@app.post("/api/miniplayer/state")
-def update_miniplayer_state(req: MiniplayerStateRequest):
-    global _current_miniplayer_state
-    _current_miniplayer_state = req.dict()
-    
-    # Update Discord RPC
-    try:
-        import discord_rpc
-        discord_rpc.update_presence(
-            title=req.title,
-            artist=req.artist,
-            is_playing=req.isPlaying,
-            cover_url=req.cover_url if req.cover_url and req.cover_url.startswith("http") else None
-        )
-    except Exception as e:
-        pass
-        
-    return {"status": "success"}
-
-@app.get("/api/miniplayer/state")
-def get_miniplayer_state():
-    return _current_miniplayer_state
-
-
 @app.post("/api/open_external")
 def open_external(request: OpenExternalRequest):
     try:
