@@ -4,7 +4,12 @@ import sys
 import shutil
 
 def main():
+    # --onedir: gera uma pasta em vez de um arquivo único. O arquivo único precisa
+    # descompactar ~23.000 arquivos (866 MB) em toda abertura, o que deixava a
+    # inicialização em ~39 s; a versão em pasta abre sem descompactar nada.
+    onedir = "--onedir" in sys.argv[1:]
     print("Iniciando processo de compilação do Lumina...")
+    print("Formato:", "pasta (onedir)" if onedir else "arquivo único (onefile)")
     
     # Certificar-se de que o PyInstaller está instalado
     try:
@@ -94,7 +99,7 @@ def main():
         "-m",
         "PyInstaller",
         "--noconfirm",
-        "--onefile", 
+        "--onedir" if onedir else "--onefile",
         "--windowed", # Esconder o console CMD
         "--name", "Lumina",
         "--icon", "icon.ico",
@@ -147,7 +152,10 @@ def main():
     
     print("\n=======================================================")
     print("Compilação Concluída!")
-    print("O seu executável 100% portátil está na pasta: backend/dist/Lumina.exe")
+    if onedir:
+        print("A pasta do programa está em: backend/dist/Lumina (distribua a pasta inteira)")
+    else:
+        print("O seu executável 100% portátil está na pasta: backend/dist/Lumina.exe")
     print("=======================================================")
 
 if __name__ == "__main__":
