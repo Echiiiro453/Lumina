@@ -416,6 +416,9 @@ def download_with_retries(job_id: str, request):
     strategies = [
         {"name": "ytdlp_default", "use_cookies": True},
         {"name": "ytdlp_default_nocookies", "use_cookies": False},
+        # Alternativa medida em 2026-12-12: este cliente entrega ate 2160p (VP9/AV1) por https,
+        # com ou sem cookies, e funciona tambem no download de trechos.
+        {"name": "tv_samsung", "use_cookies": True, "client": "tv_samsung"},
         # Estrito de proposito: sem a alternativa "bestvideo+bestaudio/best" no fim. Com cookies ela
         # fazia este metodo concluir um pedido de 2160p com um arquivo de 360p (medido em 2026-12-12).
         # Sem SABR disponivel, o metodo deve falhar e deixar a tentativa seguinte assumir.
