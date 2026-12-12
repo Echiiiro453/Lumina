@@ -1,7 +1,8 @@
 fastapi
 uvicorn[standard]
 # Ramo com downloader SABR do YouTube (PR yt-dlp#13515, em rascunho no yt-dlp oficial).
-yt-dlp @ git+https://github.com/coletdjnz/yt-dlp-dev@feat/youtube/sabr
+# Commit exato, para o ramo andar sem quebrar o app: se quiser atualizar, testar a suíte antes.
+yt-dlp @ git+https://github.com/coletdjnz/yt-dlp-dev@ab909a8d7471e17b2ad891ac55c334630ab39824
 yt-dlp-ejs>=0.9
 protobug
 bgutil-ytdlp-pot-provider==1.3.1
