@@ -425,8 +425,12 @@ def build_ydl_opts_for_strategy(job_id: str, request, strategy: dict):
     
     return base_opts
 
-def download_with_retries(job_id: str, request):
-    print(f"\n\033[1;35m[+] INICIANDO SMART DOWNLOAD:\033[0m \033[36m{request.url}\033[0m")
+def strategies_for(request):
+    """Lista de métodos de download, na ordem em que serão tentados.
+
+    O downloader SABR não suporta recortes (download_ranges): quando o pedido tem
+    recorte, o método sabr_live é pulado em vez de falhar e atrasar a fila.
+    """
     strategies = [
         {"name": "ytdlp_default", "use_cookies": True},
         {"name": "ytdlp_default_nocookies", "use_cookies": False},
@@ -462,7 +466,13 @@ def download_with_retries(job_id: str, request):
         {"name": "invidious_fallback", "use_invidious": True, "use_cookies": False, "client": "web", "impersonate": "chrome"},
         {"name": "proxy_survival", "format": "bestaudio[protocol^=http]", "use_cookies": False, "client": "web", "impersonate": "chrome", "use_proxy": True},
     ]
-    strategies = [s for s in strategies if s is not None]
+    has_trim = bool(getattr(request, 'start_time', None) or getattr(request, 'end_time', None))
+    return [s for s in strategies if s is not None and not (has_trim and s.get("sabr"))]
+
+
+def download_with_retries(job_id: str, request):
+    print(f"\n\033[1;35m[+] INICIANDO SMART DOWNLOAD:\033[0m \033[36m{request.url}\033[0m")
+    strategies = strategies_for(request)
 
     st = jobs.get(job_id)
     if not st or st.status == "cancelled": return

@@ -355,6 +355,32 @@ def test_audio_processors_match_reference_responses(script_name):
     assert result.returncode == 0, (result.stdout + result.stderr)[-1500:]
 
 
+# ── Estratégias de download ────────────────────────────────────────────────────
+
+
+def test_sabr_strategy_is_skipped_for_trim_requests():
+    """O downloader SABR não suporta recortes: com recorte, o método é pulado."""
+    from downloader import strategies_for
+    from routers.downloads import DownloadRequest
+
+    plain = DownloadRequest(url="https://www.youtube.com/watch?v=aqz-KE-bpKQ", quality="2160p", mode="video")
+    names = [strategy["name"] for strategy in strategies_for(plain)]
+    assert "sabr_live" in names, names
+    assert names[0] == "ytdlp_default"
+
+    trimmed = DownloadRequest(
+        url="https://www.youtube.com/watch?v=aqz-KE-bpKQ",
+        quality="2160p",
+        mode="video",
+        start_time="0:01",
+        end_time="0:02",
+    )
+    names = [strategy["name"] for strategy in strategies_for(trimmed)]
+    assert "sabr_live" not in names, names
+    assert "ytdlp_default" in names
+    assert "fallback_quality" in names
+
+
 # ── Miniplayer e Discord Rich Presence ─────────────────────────────────────────
 
 
