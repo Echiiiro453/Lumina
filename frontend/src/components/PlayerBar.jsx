@@ -48,7 +48,13 @@ const measureIRRms = (buffer) => {
   return Math.sqrt(sum / data.length);
 };
 
-const loadIR = async (audioCtx, preset) => {
+// Pré-atraso da sala em segundos (o preset traz o valor em milissegundos).
+const preDelaySeconds = (preset) => {
+  const milliseconds = Number(preset && preset.preDelayMs);
+  return Number.isFinite(milliseconds) ? Math.max(0, Math.min(100, milliseconds)) / 1000 : 0;
+};
+
+const decodeIR = async (audioCtx, preset) => {
   const fileMap = {
      'Pequena': 'room_small.wav',
      'Concerto': 'concert_hall.wav',
@@ -102,6 +108,23 @@ const loadIR = async (audioCtx, preset) => {
   return buffer;
 };
 
+// Respostas de impulso já carregadas, por sala e taxa de amostragem. Voltar a uma
+// sala já usada não baixa nem decodifica o arquivo de novo.
+const irCache = new Map();
+
+const loadIR = (audioCtx, preset) => {
+  const cacheKey = `${audioCtx.sampleRate}:${preset}`;
+  let pending = irCache.get(cacheKey);
+  if (!pending) {
+    pending = decodeIR(audioCtx, preset).catch((error) => {
+      irCache.delete(cacheKey);
+      throw error;
+    });
+    irCache.set(cacheKey, pending);
+  }
+  return pending;
+};
+
 
 // Loudness integrada em LUFS (ITU-R BS.1770): é a unidade dos alvos do
 // nivelamento. A medição antiga usava RMS simples e ficava cerca de 3 dB fora.
@@ -144,6 +167,7 @@ export function PlayerBar({ currentSong, onClose, onFinish, onNext, onPrev, isSh
   const [preservesPitch, setPreservesPitch] = useState(true);
   const [reverbMix, setReverbMix] = useState(0.0);
   const reverbNodeRef = useRef(null);
+  const wetDelayRef = useRef(null); // Pré-atraso da sala, só no caminho da reverb
   const dryGainRef = useRef(null);
   const wetGainRef = useRef(null);
 
@@ -768,6 +792,11 @@ export function PlayerBar({ currentSong, onClose, onFinish, onNext, onPrev, isSh
       if (energyPenalty < 1.0) protectionStr = "ENERGY_PENALTY";
     }
 
+    // O pré-atraso do preset agora é aplicado de verdade, e não só reportado.
+    if (wetDelayRef.current && audioContextRef.current) {
+      wetDelayRef.current.delayTime.setTargetAtTime(preDelaySeconds(currentPreset), audioContextRef.current.currentTime, 0.02);
+    }
+
     if (dryGainRef.current && dryGainRef.current.port) {
       dryGainRef.current.port.postMessage({ 
          wetMix: finalWetMix, 
@@ -794,6 +823,7 @@ export function PlayerBar({ currentSong, onClose, onFinish, onNext, onPrev, isSh
        effectiveWet: finalWetMix.toFixed(3),
        wetCap: maxWetAllowed.toFixed(3),
        irRms: irRms.toFixed(3),
+       preDelayMs: Math.round(preDelaySeconds(currentPreset) * 1000),
        energyPenalty: energyPenalty.toFixed(2),
        protection: protectionStr,
        clipRisk: finalWetMix > 0.20 ? "HIGH" : (finalWetMix > 0.10 ? "MEDIUM" : "LOW")
@@ -1490,6 +1520,12 @@ export function PlayerBar({ currentSong, onClose, onFinish, onNext, onPrev, isSh
       convolver.buffer = await loadIR(audioCtx, spatialMode);
       reverbNodeRef.current = convolver;
       
+      // Pré-atraso da sala: afasta a reverb do ataque do som direto. O valor vem do
+      // preset (0 a 30 ms) e atrasa apenas o caminho da reverb, nunca o som direto.
+      const wetDelay = audioCtx.createDelay(0.1);
+      wetDelay.delayTime.value = preDelaySeconds(ROOM_PRESETS[spatialMode]);
+      wetDelayRef.current = wetDelay;
+      
       // Filtros de Proteção para a cauda do Reverb (HPF 150Hz, LPF 10kHz)
       const wetHpf = audioCtx.createBiquadFilter();
       wetHpf.type = 'highpass';
@@ -1516,7 +1552,8 @@ export function PlayerBar({ currentSong, onClose, onFinish, onNext, onPrev, isSh
       wetLpfRef.current = wetLpf;
       
       mbWidthNode.connect(convolver);
-      convolver.connect(wetHpf);
+      convolver.connect(wetDelay);
+      wetDelay.connect(wetHpf);
       wetHpf.connect(wetMidEq);
       wetMidEq.connect(wetHighEq);
       wetHighEq.connect(wetLpf);
