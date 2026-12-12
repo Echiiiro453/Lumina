@@ -311,3 +311,75 @@ def test_real_audio_download_mp3(client, isolated_data):
     assert downloaded_file.is_relative_to(downloads_dir)
     assert downloaded_file.is_file(), f"Arquivo não encontrado: {downloaded_file}"
     assert downloaded_file.stat().st_size > 10_000, "Arquivo MP3 gerado está vazio ou pequeno demais"
+
+
+# ── 8. Vídeo acima de 1080p (trecho curto, medido com o ffprobe) ─────────────
+
+
+@pytest.mark.live
+def test_real_video_download_above_1080p(tmp_path):
+    """Com as opções do app, o método padrão precisa entregar 2160p em um vídeo que oferece essa altura."""
+    import shutil
+    import subprocess
+
+    import yt_dlp
+    from downloader import build_ydl_opts_for_strategy
+    from routers.downloads import DownloadRequest
+
+    if not shutil.which("ffprobe"):
+        pytest.skip("ffprobe não instalado")
+    request = DownloadRequest(
+        url="https://www.youtube.com/watch?v=aqz-KE-bpKQ",
+        quality="2160p",
+        mode="video",
+        video_codec="auto",
+    )
+    options = dict(build_ydl_opts_for_strategy("live-2160p", request, {"name": "ytdlp_default", "use_cookies": True}))
+
+    class Quiet:
+        def debug(self, message):
+            pass
+
+        def warning(self, message):
+            pass
+
+        def error(self, message):
+            pass
+
+    options.update(
+        {
+            "logger": Quiet(),
+            "quiet": True,
+            "writethumbnail": False,
+            "sleep_interval": 0,
+            "max_sleep_interval": 0,
+            "outtmpl": str(tmp_path / "trecho.%(ext)s"),
+        }
+    )
+    options.pop("progress_hooks", None)
+    # Baixa só os 4 primeiros segundos: o suficiente para medir a resolução do arquivo.
+    options["download_ranges"] = lambda info_dict, ydl: [{"start_time": 0, "end_time": 4}]
+    with yt_dlp.YoutubeDL(options) as ydl:
+        ydl.extract_info(request.url, download=True)
+
+    videos = [path for path in tmp_path.iterdir() if path.suffix == ".mp4"]
+    assert videos, "nenhum arquivo de vídeo foi gerado"
+    probe = subprocess.run(
+        [
+            "ffprobe",
+            "-v",
+            "error",
+            "-select_streams",
+            "v:0",
+            "-show_entries",
+            "stream=height",
+            "-of",
+            "csv=p=0",
+            str(videos[0]),
+        ],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    height = int(probe.stdout.strip() or 0)
+    assert height >= 1440, f"O arquivo saiu em {height}p; era esperado acima de 1080p"
