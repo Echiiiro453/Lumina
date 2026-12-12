@@ -14,6 +14,7 @@ class RoomTelemetryProcessor extends AudioWorkletProcessor {
     this.preDelayMs = 0;
     this.rt60 = 0;
     this.wetMix = 0.0;
+    this.duckFactor = 1.0; // Redução temporária do wet (auto-ducking)
     this.wetWidth = 0.80;
     this.active = true;
 
@@ -77,7 +78,8 @@ class RoomTelemetryProcessor extends AudioWorkletProcessor {
     const dry = inputs[0];
     const wet = inputs[1];
 
-    const wetMix = Number.isFinite(this.wetMix) ? Math.min(1, Math.max(0, this.wetMix)) : 0.0;
+    const configuredWetMix = Number.isFinite(this.wetMix) ? Math.min(1, Math.max(0, this.wetMix)) : 0.0;
+    const wetMix = configuredWetMix * this.duckFactor;
     const dryGain = this.active ? (1.0 - wetMix) : 1.0;
     const wetGain = this.active ? wetMix : 0.0;
 
@@ -98,6 +100,14 @@ class RoomTelemetryProcessor extends AudioWorkletProcessor {
     for (let i = 0; i < size; i++) {
       let dL = 0.0, dR = 0.0;
       let wL = 0.0, wR = 0.0;
+      // A largura estéreo da reverb compara L com R: as duas amostras precisam ser
+      // lidas antes do cálculo. Antes eram lidas só depois, e a reverb sumia em estéreo.
+      if (output.length > 1) {
+        const wetLeft = this._getChannel(wet, 0);
+        const wetRight = this._getChannel(wet, 1);
+        wL = wetLeft ? wetLeft[i] : 0.0;
+        wR = wetRight ? wetRight[i] : 0.0;
+      }
       let yL = 0.0, yR = 0.0;
       
       for (let ch = 0; ch < output.length; ch++) {
@@ -239,12 +249,15 @@ class RoomTelemetryProcessor extends AudioWorkletProcessor {
         const mixMonoEnergy = Math.sqrt(this._sumMixMid / nTotal) + 1e-12;
         monoLossDb = 20 * Math.log10(mixMonoEnergy / dryMonoEnergy);
 
-        // Auto-Ducking Protection for critical Mono Loss
+        // Auto-ducking temporário: reduz a reverb enquanto a soma em mono perde nível
+        // e volta ao valor do controle quando o trecho passa. Antes o valor configurado
+        // era reduzido para sempre, e a reverb ia sumindo sem o controle acompanhar.
         if (monoLossDb < -1.5) {
-          this.wetMix *= 0.92;
-          this.wetWidth *= 0.95;
-          duckedWetMix = this.wetMix;
+          this.duckFactor = Math.max(0.5, this.duckFactor * 0.92);
+        } else {
+          this.duckFactor = Math.min(1.0, this.duckFactor / 0.92);
         }
+        duckedWetMix = configuredWetMix * this.duckFactor;
       }
 
       const tailResidual = drySilent && !wetSilent;

@@ -4,9 +4,11 @@ import { Music, Play, Pause, SkipForward, SkipBack, Volume2, VolumeX, X, Maximiz
 import { motion, AnimatePresence } from 'framer-motion';
 import { RippleButton } from './Ripple';
 import { EqualizerModal } from './EqualizerModal';
-import { EQ_PRESETS, EQ_BANDS } from './equalizerConstants';
+import { EQ_PRESETS, EQ_BANDS, EQ_PEAKING_Q, EQ_SHELF_SLOPE } from './equalizerConstants';
+import { computeGraphicEqFilterGains, createGraphicEqProbe } from '../audio/graphicEq';
 import { AudioDiagnosticsPanel } from './AudioDiagnosticsPanel';
 import { getAutoCalibrationProfile, SEEK_TEMP_HEADROOM_DB } from '../audio/presets/autoCalibrationProfiles';
+import { measureIntegratedLoudness } from '../audio/loudness';
 import { logToCMD } from './playerConstants';
 import {
   createAutoEqIrStage,
@@ -46,7 +48,13 @@ const measureIRRms = (buffer) => {
   return Math.sqrt(sum / data.length);
 };
 
-const loadIR = async (audioCtx, preset) => {
+// Pré-atraso da sala em segundos (o preset traz o valor em milissegundos).
+const preDelaySeconds = (preset) => {
+  const milliseconds = Number(preset && preset.preDelayMs);
+  return Number.isFinite(milliseconds) ? Math.max(0, Math.min(100, milliseconds)) / 1000 : 0;
+};
+
+const decodeIR = async (audioCtx, preset) => {
   const fileMap = {
      'Pequena': 'room_small.wav',
      'Concerto': 'concert_hall.wav',
@@ -100,29 +108,32 @@ const loadIR = async (audioCtx, preset) => {
   return buffer;
 };
 
+// Respostas de impulso já carregadas, por sala e taxa de amostragem. Voltar a uma
+// sala já usada não baixa nem decodifica o arquivo de novo.
+const irCache = new Map();
 
-function analyzeTrackLoudness(audioBuffer) {
-  const EPS = 1e-12;
-  const channels = audioBuffer.numberOfChannels;
-  const length = audioBuffer.length;
-  let peak = 0;
-  let sumSquares = 0;
-  let count = 0;
-  for (let ch = 0; ch < channels; ch++) {
-    const data = audioBuffer.getChannelData(ch);
-    for (let i = 0; i < length; i++) {
-      const x = data[i];
-      peak = Math.max(peak, Math.abs(x));
-      if (Math.abs(x) > 0.0005) {
-        sumSquares += x * x;
-        count++;
-      }
-    }
+const loadIR = (audioCtx, preset) => {
+  const cacheKey = `${audioCtx.sampleRate}:${preset}`;
+  let pending = irCache.get(cacheKey);
+  if (!pending) {
+    pending = decodeIR(audioCtx, preset).catch((error) => {
+      irCache.delete(cacheKey);
+      throw error;
+    });
+    irCache.set(cacheKey, pending);
   }
-  const rms = Math.sqrt(sumSquares / Math.max(count, 1));
-  const loudnessDb = 20 * Math.log10(Math.max(rms, EPS));
-  const peakDb = 20 * Math.log10(Math.max(peak, EPS));
-  return { loudnessDb, peakDb };
+  return pending;
+};
+
+
+// Loudness integrada em LUFS (ITU-R BS.1770): é a unidade dos alvos do
+// nivelamento. A medição antiga usava RMS simples e ficava cerca de 3 dB fora.
+function analyzeTrackLoudness(audioBuffer) {
+  const channels = [];
+  for (let ch = 0; ch < audioBuffer.numberOfChannels; ch++) {
+    channels.push(audioBuffer.getChannelData(ch));
+  }
+  return measureIntegratedLoudness(channels, audioBuffer.sampleRate);
 }
 
 function calculateReplayGain({
@@ -156,6 +167,7 @@ export function PlayerBar({ currentSong, onClose, onFinish, onNext, onPrev, isSh
   const [preservesPitch, setPreservesPitch] = useState(true);
   const [reverbMix, setReverbMix] = useState(0.0);
   const reverbNodeRef = useRef(null);
+  const wetDelayRef = useRef(null); // Pré-atraso da sala, só no caminho da reverb
   const dryGainRef = useRef(null);
   const wetGainRef = useRef(null);
 
@@ -531,6 +543,7 @@ export function PlayerBar({ currentSong, onClose, onFinish, onNext, onPrev, isSh
     return EQ_PRESETS['Normal'] || [0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
   });
   const eqFiltersRef = useRef([]);
+  const eqProbeRef = useRef(null); // Mede a resposta real dos filtros do EQ
 
   useEffect(() => {
     localStorage.setItem('appmusica_eq_preset', eqPreset);
@@ -538,7 +551,9 @@ export function PlayerBar({ currentSong, onClose, onFinish, onNext, onPrev, isSh
     
     // Apply to Web Audio API filters
     if (eqFiltersRef.current.length === 10 && audioContextRef.current) {
-      eqGains.forEach((gain, i) => {
+      // Os ganhos dos filtros são corrigidos para que a resposta siga os faders.
+      const filterGains = computeGraphicEqFilterGains(eqGains, audioContextRef.current.sampleRate, eqProbeRef.current || undefined);
+      filterGains.forEach((gain, i) => {
         if (eqFiltersRef.current[i]) {
           eqFiltersRef.current[i].gain.setTargetAtTime(gain, audioContextRef.current.currentTime, 0.1);
         }
@@ -777,6 +792,11 @@ export function PlayerBar({ currentSong, onClose, onFinish, onNext, onPrev, isSh
       if (energyPenalty < 1.0) protectionStr = "ENERGY_PENALTY";
     }
 
+    // O pré-atraso do preset agora é aplicado de verdade, e não só reportado.
+    if (wetDelayRef.current && audioContextRef.current) {
+      wetDelayRef.current.delayTime.setTargetAtTime(preDelaySeconds(currentPreset), audioContextRef.current.currentTime, 0.02);
+    }
+
     if (dryGainRef.current && dryGainRef.current.port) {
       dryGainRef.current.port.postMessage({ 
          wetMix: finalWetMix, 
@@ -803,6 +823,7 @@ export function PlayerBar({ currentSong, onClose, onFinish, onNext, onPrev, isSh
        effectiveWet: finalWetMix.toFixed(3),
        wetCap: maxWetAllowed.toFixed(3),
        irRms: irRms.toFixed(3),
+       preDelayMs: Math.round(preDelaySeconds(currentPreset) * 1000),
        energyPenalty: energyPenalty.toFixed(2),
        protection: protectionStr,
        clipRisk: finalWetMix > 0.20 ? "HIGH" : (finalWetMix > 0.10 ? "MEDIUM" : "LOW")
@@ -1254,10 +1275,14 @@ export function PlayerBar({ currentSong, onClose, onFinish, onNext, onPrev, isSh
         else filter.type = 'peaking';
         
         filter.frequency.value = EQ_BANDS[i];
-        filter.Q.value = 1.0;
-        filter.gain.value = eqGains[i];
+        filter.Q.value = (i === 0 || i === EQ_BANDS.length - 1) ? EQ_SHELF_SLOPE : EQ_PEAKING_Q;
         filters.push(filter);
       }
+      // O ganho inicial também é o corrigido, para a resposta já começar nos faders.
+      // A correção mede a resposta em filtros iguais a estes, mas sem ligação com o áudio.
+      eqProbeRef.current = createGraphicEqProbe(audioCtx);
+      const initialFilterGains = computeGraphicEqFilterGains(eqGains, audioCtx.sampleRate, eqProbeRef.current);
+      filters.forEach((filter, i) => { filter.gain.value = initialFilterGains[i]; });
       eqFiltersRef.current = filters;
 
       // Worklet anchor pre/post
@@ -1495,6 +1520,12 @@ export function PlayerBar({ currentSong, onClose, onFinish, onNext, onPrev, isSh
       convolver.buffer = await loadIR(audioCtx, spatialMode);
       reverbNodeRef.current = convolver;
       
+      // Pré-atraso da sala: afasta a reverb do ataque do som direto. O valor vem do
+      // preset (0 a 30 ms) e atrasa apenas o caminho da reverb, nunca o som direto.
+      const wetDelay = audioCtx.createDelay(0.1);
+      wetDelay.delayTime.value = preDelaySeconds(ROOM_PRESETS[spatialMode]);
+      wetDelayRef.current = wetDelay;
+      
       // Filtros de Proteção para a cauda do Reverb (HPF 150Hz, LPF 10kHz)
       const wetHpf = audioCtx.createBiquadFilter();
       wetHpf.type = 'highpass';
@@ -1521,7 +1552,8 @@ export function PlayerBar({ currentSong, onClose, onFinish, onNext, onPrev, isSh
       wetLpfRef.current = wetLpf;
       
       mbWidthNode.connect(convolver);
-      convolver.connect(wetHpf);
+      convolver.connect(wetDelay);
+      wetDelay.connect(wetHpf);
       wetHpf.connect(wetMidEq);
       wetMidEq.connect(wetHighEq);
       wetHighEq.connect(wetLpf);
@@ -1584,7 +1616,7 @@ export function PlayerBar({ currentSong, onClose, onFinish, onNext, onPrev, isSh
             // Log de telemetria a cada 5 segundos para não floodar o CMD
             const now = Date.now();
             if (now - lastLufsLogTime > 5000) {
-              logToCMD("LUFS", `Nível de LUFS Integrado: ${val} dB`, val < -10 ? "success" : "warn");
+              logToCMD("LUFS", `Loudness momentânea: ${val} LUFS`, val < -10 ? "success" : "warn");
               lastLufsLogTime = now;
             }
           }
@@ -1941,6 +1973,9 @@ export function PlayerBar({ currentSong, onClose, onFinish, onNext, onPrev, isSh
     
     const bufferLength = analyserRef.current.frequencyBinCount;
     const dataArray = new Uint8Array(bufferLength);
+    // Cor do tema e quantos quadros faltam para rele-la; evita consultar o CSS a cada quadro.
+    let primaryColor = '#3b82f6';
+    let framesUntilColorRefresh = 0;
     
     const draw = () => {
       probeCount('rafCreated', 'visualizer');
@@ -1950,19 +1985,24 @@ export function PlayerBar({ currentSong, onClose, onFinish, onNext, onPrev, isSh
       ctx.clearRect(0, 0, width, height);
       
       const barWidth = (width / bufferLength) * 2.5;
-      const rootStyles = getComputedStyle(document.documentElement);
-      const primaryColor = rootStyles.getPropertyValue('--md-sys-color-primary').trim() || '#3b82f6';
-      
-      let barHeight;
+      // Barras alem da largura do canvas ficam fora da tela: nao precisam ser desenhadas.
+      const visibleBars = Math.min(bufferLength, Math.ceil(width / (barWidth + 1)));
+      if (framesUntilColorRefresh <= 0) {
+        const rootStyles = getComputedStyle(document.documentElement);
+        primaryColor = rootStyles.getPropertyValue('--md-sys-color-primary').trim() || '#3b82f6';
+        framesUntilColorRefresh = 30;
+      }
+      framesUntilColorRefresh -= 1;
+
+      ctx.fillStyle = primaryColor;
       let x = 0;
-      
-      for (let i = 0; i < bufferLength; i++) {
-        barHeight = dataArray[i];
-        
-        ctx.fillStyle = primaryColor;
-        ctx.globalAlpha = barHeight / 255;
-        ctx.fillRect(x, height - (barHeight / 2), barWidth, barHeight / 2);
-        
+
+      for (let i = 0; i < visibleBars; i++) {
+        const barHeight = dataArray[i];
+        if (barHeight > 0) {
+          ctx.globalAlpha = barHeight / 255;
+          ctx.fillRect(x, height - (barHeight / 2), barWidth, barHeight / 2);
+        }
         x += barWidth + 1;
       }
     };

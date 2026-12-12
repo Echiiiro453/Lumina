@@ -31,8 +31,27 @@ class MiniPlayerCommand(BaseModel):
 @router.post("/api/miniplayer/state")
 def update_miniplayer_state(state: MiniPlayerState):
     global miniplayer_state
-    miniplayer_state = state.dict()
+    miniplayer_state = state.model_dump()
+    update_discord_presence(state)
     return {"success": True}
+
+def update_discord_presence(state: MiniPlayerState):
+    """Mirror the current track on Discord Rich Presence.
+
+    This is the only live handler for the miniplayer state, so the Discord
+    update belongs here. It must never break the miniplayer sync: a closed
+    Discord or a missing pypresence is ignored.
+    """
+    try:
+        import discord_rpc
+        discord_rpc.update_presence(
+            title=state.title,
+            artist=state.artist,
+            is_playing=state.isPlaying,
+            cover_url=state.cover_url if state.cover_url and state.cover_url.startswith("http") else None,
+        )
+    except Exception:
+        pass
 
 @router.get("/api/miniplayer/state")
 def get_miniplayer_state():

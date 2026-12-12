@@ -20,14 +20,9 @@ class SubMonoProcessor extends AudioWorkletProcessor {
       b0: ((1 - cosW0) / 2) / a0, b1: (1 - cosW0) / a0, b2: ((1 - cosW0) / 2) / a0,
       a1: (-2 * cosW0) / a0, a2: (1 - alpha) / a0,
     };
-    this.hpf = {
-      b0: ((1 + cosW0) / 2) / a0, b1: (-(1 + cosW0)) / a0, b2: ((1 + cosW0) / 2) / a0,
-      a1: (-2 * cosW0) / a0, a2: (1 - alpha) / a0,
-    };
 
     // Filter states: [z1, z2] per filter per channel
     this.lpzL = [0, 0]; this.lpzR = [0, 0];
-    this.hpzL = [0, 0]; this.hpzR = [0, 0];
     
     // Bass Recovery configurations
     this.bassRecovery = 0.5; // Gain for generated harmonics
@@ -112,8 +107,10 @@ class SubMonoProcessor extends AudioWorkletProcessor {
       this.harmSvfR[0] = 2 * vbp_hR - this.harmSvfR[0];
       this.harmSvfR[1] = 2 * vlp_hR - this.harmSvfR[1];
       
-      const hiL = this._bq(L, this.hpf, this.hpzL);
-      const hiR = this._bq(R, this.hpf, this.hpzR);
+      // Parte acima do corte = entrada - parte de graves: o complemento exato do
+      // filtro. O passa-alta separado somava em contrafase e abria um vale em 80 Hz.
+      const hiL = L - subL;
+      const hiR = R - subR;
       
       outL[i] = hiL + mono + this.bassRecovery * vhp_hL;
       outR[i] = hiR + mono + this.bassRecovery * vhp_hR;

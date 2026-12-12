@@ -1,5 +1,10 @@
 export const EQ_BANDS = [32, 64, 125, 250, 500, 1000, 2000, 4000, 8000, 16000];
 
+// Bandas espaçadas por oitava: Q = 1,41 dá uma banda de 1 oitava em cada filtro
+// "peaking". As prateleiras das pontas usam inclinação 1 (12 dB por oitava).
+export const EQ_PEAKING_Q = Math.SQRT2;
+export const EQ_SHELF_SLOPE = 1.0;
+
 export const EQ_PRESETS = {
   'Normal': [0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
   'Bass Boost': [6, 5, 4, 2, 0, 0, 0, 0, 0, 0],

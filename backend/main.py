@@ -17,15 +17,25 @@ import tempfile
 import zipfile
 import threading
 
-# EXPERIMENTAL: Forçando importação para o PyInstaller rastrear o Demucs/Shazam
+# O registro de tipos de arquivo continua na inicializacao: o modulo so define funcoes.
 try:
-    import demucs
-    import torch
-    import torchaudio
-    import shazamio
     import register_windows
 except ImportError:
     pass
+
+
+def _optional_ai_imports():
+    """Nunca e chamada: mantem os imports visiveis ao PyInstaller sem paga-los no inicio.
+
+    demucs, torch e torchaudio (Studio) e shazamio (Shazam Lab) custavam cerca de
+    3.5 s e boa parte da memoria ao iniciar, embora o Demucs rode em outro
+    processo. O build_exe.py tambem coleta esses pacotes com --collect-all.
+    """
+    import demucs  # noqa: F401
+    import torch  # noqa: F401
+    import torchaudio  # noqa: F401
+    import shazamio  # noqa: F401
+
 
 # SECRET CLI INTERCEPT FOR DEMUCS:
 # This allows the compiled Lumina.exe to act as the "demucs" CLI
@@ -988,43 +998,6 @@ async def spectral_analysis(req: SpectralAnalysisRequest):
     except Exception as e:
         print(f"[SpectralAnalysis] Error: {e}")
         raise HTTPException(status_code=500, detail=str(e))
-
-
-
-
-class MiniplayerStateRequest(BaseModel):
-    title: str
-    artist: str
-    cover_url: str = ""
-    isPlaying: bool
-    progress: float = 0.0
-    duration: float = 0.0
-
-# Global miniplayer state
-_current_miniplayer_state = {}
-
-@app.post("/api/miniplayer/state")
-def update_miniplayer_state(req: MiniplayerStateRequest):
-    global _current_miniplayer_state
-    _current_miniplayer_state = req.dict()
-    
-    # Update Discord RPC
-    try:
-        import discord_rpc
-        discord_rpc.update_presence(
-            title=req.title,
-            artist=req.artist,
-            is_playing=req.isPlaying,
-            cover_url=req.cover_url if req.cover_url and req.cover_url.startswith("http") else None
-        )
-    except Exception as e:
-        pass
-        
-    return {"status": "success"}
-
-@app.get("/api/miniplayer/state")
-def get_miniplayer_state():
-    return _current_miniplayer_state
 
 
 @app.post("/api/open_external")
