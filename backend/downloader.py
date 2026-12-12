@@ -380,7 +380,21 @@ def build_ydl_opts_for_strategy(job_id: str, request, strategy: dict):
     if js_runtimes:
         ydl_opts["js_runtimes"] = js_runtimes
     ydl_opts["remote_components"] = ["ejs:github"]
-    if 'format' in strategy:
+    if strategy.get("sabr"):
+        # Formato SABR consciente da qualidade pedida (estrito: só SABR, sem alternativa).
+        height = None
+        quality = getattr(request, 'quality', '')
+        if isinstance(quality, str) and quality.endswith('p') and quality[:-1].isdigit():
+            height = int(quality[:-1])
+        if request.mode == 'video':
+            if height:
+                comparator = '>=' if height >= 1440 else '<='
+                ydl_opts['format'] = f'bv[protocol=sabr][height{comparator}{height}]+ba[protocol=sabr]'
+            else:
+                ydl_opts['format'] = 'bv[protocol=sabr]+ba[protocol=sabr]'
+        else:
+            ydl_opts['format'] = 'ba[protocol=sabr]'
+    elif 'format' in strategy:
         ydl_opts['format'] = strategy['format']
     
     if strategy.get("use_cookies") and getattr(request, 'cookies_path', None):
@@ -419,10 +433,13 @@ def download_with_retries(job_id: str, request):
         # Alternativa medida em 2026-12-12: este cliente entrega ate 2160p (VP9/AV1) por https,
         # com ou sem cookies, e funciona tambem no download de trechos.
         {"name": "tv_samsung", "use_cookies": True, "client": "tv_samsung"},
-        # Estrito de proposito: sem a alternativa "bestvideo+bestaudio/best" no fim. Com cookies ela
-        # fazia este metodo concluir um pedido de 2160p com um arquivo de 360p (medido em 2026-12-12).
-        # Sem SABR disponivel, o metodo deve falhar e deixar a tentativa seguinte assumir.
-        {"name": "sabr_live", "format": "ba[protocol=sabr]+bv[protocol=sabr]", "use_cookies": True, "client": "web", "extractor_args_override": {'youtubepot-bgutilhttp': {'base_url': ['http://127.0.0.1:4416']}, 'youtube': {'formats': ['duplicate'], 'player_client': ['web'], 'webpage_client': ['web']}}},
+        # SABR de verdade: exige a versao do yt-dlp do ramo feat/youtube/sabr (pinada em
+        # requirements.txt). Nao forçamos player_client=web: medido em 2026-12-12, o YouTube
+        # rejeita o token GVS gerado para esse cliente; pelos clientes padrao o SABR funciona,
+        # com e sem cookies. O formato é construído em build_ydl_opts_for_strategy pela
+        # qualidade pedida, e é estrito: sem alternativa fora do SABR, para não concluir um
+        # pedido de 2160p com outra qualidade.
+        {"name": "sabr_live", "sabr": True, "use_cookies": True, "extractor_args_override": {'youtubepot-bgutilhttp': {'base_url': ['http://127.0.0.1:4416']}, 'youtube': {'formats': ['duplicate']}}},
         {"name": "tv_embedded", "use_cookies": True, "client": "tv_embedded"},
         {"name": "web_embedded", "use_cookies": True, "client": "web_embedded", "impersonate": "chrome"},
         {"name": "web_safari", "use_cookies": True, "client": "web_safari", "impersonate": "safari"},

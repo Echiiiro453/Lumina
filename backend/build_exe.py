@@ -83,7 +83,8 @@ def main():
         "tls_client",
         "keyboard",
         "yt_dlp_plugins",
-        "yt_dlp_ejs"
+        "yt_dlp_ejs",
+        "protobug"
     ]
     
     # Montar comando
@@ -105,7 +106,8 @@ def main():
         "--collect-all", "vosk",
         "--collect-all", "sounddevice",
         "--collect-all", "yt_dlp_plugins",
-        "--collect-all", "yt_dlp_ejs"
+        "--collect-all", "yt_dlp_ejs",
+        "--collect-all", "protobug"
     ]
     
     # DEFENSIVO: aborta o build se houver um cookies.txt ao lado do source. Ele poderia
