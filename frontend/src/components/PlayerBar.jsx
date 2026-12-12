@@ -4,7 +4,8 @@ import { Music, Play, Pause, SkipForward, SkipBack, Volume2, VolumeX, X, Maximiz
 import { motion, AnimatePresence } from 'framer-motion';
 import { RippleButton } from './Ripple';
 import { EqualizerModal } from './EqualizerModal';
-import { EQ_PRESETS, EQ_BANDS } from './equalizerConstants';
+import { EQ_PRESETS, EQ_BANDS, EQ_PEAKING_Q, EQ_SHELF_SLOPE } from './equalizerConstants';
+import { computeGraphicEqFilterGains, createGraphicEqProbe } from '../audio/graphicEq';
 import { AudioDiagnosticsPanel } from './AudioDiagnosticsPanel';
 import { getAutoCalibrationProfile, SEEK_TEMP_HEADROOM_DB } from '../audio/presets/autoCalibrationProfiles';
 import { measureIntegratedLoudness } from '../audio/loudness';
@@ -518,6 +519,7 @@ export function PlayerBar({ currentSong, onClose, onFinish, onNext, onPrev, isSh
     return EQ_PRESETS['Normal'] || [0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
   });
   const eqFiltersRef = useRef([]);
+  const eqProbeRef = useRef(null); // Mede a resposta real dos filtros do EQ
 
   useEffect(() => {
     localStorage.setItem('appmusica_eq_preset', eqPreset);
@@ -525,7 +527,9 @@ export function PlayerBar({ currentSong, onClose, onFinish, onNext, onPrev, isSh
     
     // Apply to Web Audio API filters
     if (eqFiltersRef.current.length === 10 && audioContextRef.current) {
-      eqGains.forEach((gain, i) => {
+      // Os ganhos dos filtros são corrigidos para que a resposta siga os faders.
+      const filterGains = computeGraphicEqFilterGains(eqGains, audioContextRef.current.sampleRate, eqProbeRef.current || undefined);
+      filterGains.forEach((gain, i) => {
         if (eqFiltersRef.current[i]) {
           eqFiltersRef.current[i].gain.setTargetAtTime(gain, audioContextRef.current.currentTime, 0.1);
         }
@@ -1241,10 +1245,14 @@ export function PlayerBar({ currentSong, onClose, onFinish, onNext, onPrev, isSh
         else filter.type = 'peaking';
         
         filter.frequency.value = EQ_BANDS[i];
-        filter.Q.value = 1.0;
-        filter.gain.value = eqGains[i];
+        filter.Q.value = (i === 0 || i === EQ_BANDS.length - 1) ? EQ_SHELF_SLOPE : EQ_PEAKING_Q;
         filters.push(filter);
       }
+      // O ganho inicial também é o corrigido, para a resposta já começar nos faders.
+      // A correção mede a resposta em filtros iguais a estes, mas sem ligação com o áudio.
+      eqProbeRef.current = createGraphicEqProbe(audioCtx);
+      const initialFilterGains = computeGraphicEqFilterGains(eqGains, audioCtx.sampleRate, eqProbeRef.current);
+      filters.forEach((filter, i) => { filter.gain.value = initialFilterGains[i]; });
       eqFiltersRef.current = filters;
 
       // Worklet anchor pre/post
