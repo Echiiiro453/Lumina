@@ -71,6 +71,7 @@ class JobState:
     speed_str: Optional[str] = None
     total_bytes_str: Optional[str] = None
     downloaded_bytes_str: Optional[str] = None
+    resolution: Optional[str] = None  # Altura real entregue em modo video (ex.: "2160p")
 
 jobs: Dict[str, JobState] = {}
 download_queue: asyncio.Queue = asyncio.Queue()
@@ -428,8 +429,12 @@ def download_with_retries(job_id: str, request):
         {"name": "mweb", "use_cookies": True, "client": "mweb", "impersonate": "chrome"},
         {"name": "force_ipv4", "use_cookies": True, "client": "web", "source_address": "0.0.0.0"},
         {"name": "force_ipv6", "use_cookies": True, "client": "web", "source_address": "::"},
-        {"name": "fallback_1080p", "format": "bestvideo+bestaudio/best" if request.mode == 'video' else None, "use_cookies": True, "client": "web", "impersonate": "chrome"},
-        {"name": "fallback_quality", "format": "bestvideo[height<=720]+bestaudio/best" if request.mode == 'video' else "bestaudio[protocol^=http]", "use_cookies": True, "client": "web", "impersonate": "chrome"},
+        # Ultimas tentativas: sem forcar cliente. Medido em 2026-12-12 com yt-dlp 2026.11.23,
+        # sem cookies: o cliente "web" nao entrega nenhum formato de video, e so a escolha
+        # padrao do yt-dlp entrega acima de 1080p. Aqui tambem se aceita a melhor altura
+        # disponivel, para o download nao falhar quando a altura pedida nao existe.
+        {"name": "fallback_1080p", "format": "bestvideo+bestaudio/best" if request.mode == 'video' else None, "use_cookies": True},
+        {"name": "fallback_quality", "format": "bestvideo[height<=720]+bestaudio/best" if request.mode == 'video' else "bestaudio[protocol^=http]", "use_cookies": True},
         {"name": "ytmusic_fallback", "use_ytmusic_search": True, "use_cookies": True, "client": "web_embedded", "impersonate": "chrome"} if request.mode != 'video' and getattr(request, 'title', None) else None,
         {"name": "invidious_fallback", "use_invidious": True, "use_cookies": False, "client": "web", "impersonate": "chrome"},
         {"name": "proxy_survival", "format": "bestaudio[protocol^=http]", "use_cookies": False, "client": "web", "impersonate": "chrome", "use_proxy": True},
@@ -598,6 +603,17 @@ def download_with_retries(job_id: str, request):
                     st.status = "done"
                     st.progress = 100.0
                     st.filename = final_filename_relative
+                    if request.mode == 'video':
+                        delivered = info.get('height') or 0
+                        if not delivered:
+                            delivered = max((f.get('height') or 0 for f in (info.get('requested_formats') or [])), default=0)
+                        if delivered:
+                            st.resolution = f"{delivered}p"
+                            requested_height = int(request.quality[:-1]) if request.quality.endswith('p') and request.quality[:-1].isdigit() else None
+                            if requested_height and delivered < requested_height:
+                                print(f"  \033[33mAVISO Entregue em {delivered}p: a qualidade pedida ({requested_height}p) nao estava disponivel por nenhum metodo.\033[0m")
+                            else:
+                                print(f"  \033[36mQualidade entregue: {delivered}p\033[0m")
                     
                     # Extract the real YouTube video ID from yt-dlp info (authoritative source)
                     real_video_id = info.get('id') or getattr(request, 'video_id', None)
