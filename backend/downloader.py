@@ -416,7 +416,10 @@ def download_with_retries(job_id: str, request):
     strategies = [
         {"name": "ytdlp_default", "use_cookies": True},
         {"name": "ytdlp_default_nocookies", "use_cookies": False},
-        {"name": "sabr_live", "format": "ba[protocol=sabr]+bv[protocol=sabr]/bestvideo+bestaudio/best", "use_cookies": True, "client": "web", "extractor_args_override": {'youtubepot-bgutilhttp': {'base_url': ['http://127.0.0.1:4416']}, 'youtube': {'formats': ['duplicate'], 'player_client': ['web'], 'webpage_client': ['web']}}},
+        # Estrito de proposito: sem a alternativa "bestvideo+bestaudio/best" no fim. Com cookies ela
+        # fazia este metodo concluir um pedido de 2160p com um arquivo de 360p (medido em 2026-12-12).
+        # Sem SABR disponivel, o metodo deve falhar e deixar a tentativa seguinte assumir.
+        {"name": "sabr_live", "format": "ba[protocol=sabr]+bv[protocol=sabr]", "use_cookies": True, "client": "web", "extractor_args_override": {'youtubepot-bgutilhttp': {'base_url': ['http://127.0.0.1:4416']}, 'youtube': {'formats': ['duplicate'], 'player_client': ['web'], 'webpage_client': ['web']}}},
         {"name": "tv_embedded", "use_cookies": True, "client": "tv_embedded"},
         {"name": "web_embedded", "use_cookies": True, "client": "web_embedded", "impersonate": "chrome"},
         {"name": "web_safari", "use_cookies": True, "client": "web_safari", "impersonate": "safari"},
