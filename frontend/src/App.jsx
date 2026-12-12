@@ -9,7 +9,6 @@ import { RippleButton } from './components/Ripple';
 import { QueueItem } from './components/QueueItem';
 import { motion, AnimatePresence } from 'framer-motion';
 import axios from 'axios';
-import { WindowControls } from './components/WindowControls';
 import qrcodeImg from './assets/qrcode_custom.jpg';
 import { applyThemeFromImage, resetTheme } from './utils/theme';
 import { isCompleted, isError, isTerminal } from './utils/downloadStatus';

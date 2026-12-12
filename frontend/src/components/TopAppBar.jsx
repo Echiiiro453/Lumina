@@ -5,7 +5,6 @@ import {
   Clock, RefreshCw, Smartphone, BellRing, Heart, Settings 
 } from 'lucide-react';
 import { RippleButton } from './Ripple';
-import { WindowControls } from './WindowControls';
 
 const TopAppBar = ({
   setShowConverter,
@@ -76,8 +75,6 @@ const TopAppBar = ({
             )}
           </div>
 
-          <div className="w-px h-8 bg-outline-variant/50 mx-2"></div>
-          <WindowControls />
         </div>
       </div>
     </div>

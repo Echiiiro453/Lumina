@@ -88,8 +88,11 @@ def main():
     ]
     
     # Montar comando
+    # Chamado pelo Python do proprio ambiente: o pyinstaller do PATH pode nao existir.
     cmd = [
-        "pyinstaller",
+        sys.executable,
+        "-m",
+        "PyInstaller",
         "--noconfirm",
         "--onefile", 
         "--windowed", # Esconder o console CMD

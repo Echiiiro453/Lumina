@@ -30,12 +30,12 @@ GET_ROUTES_SKIPPED = {"/check_update"}
 # Endpoints que o frontend chama mas o backend nunca implementou. Enquanto
 # existirem, esses botoes falham. Se um deles for implementado ou a chamada for
 # removida do frontend, retire-o da lista para o teste exigir a correspondencia.
+# Removidos em 2026-12-12 junto com o AudioTrimmerModal (código sem uso):
+# /api/trim_audio e /stream/{} não são mais chamados por ninguém.
 KNOWN_MISSING_ENDPOINTS = {
-    "/api/trim_audio": "AudioTrimmerModal: cortar trecho",
     "/api/studio_library": "LibraryModal: biblioteca do Studio",
     "/api/scrobble": "PlayerBar: scrobble para o Last.fm",
     "/shutdown": "SettingsModal: desligar",
-    "/stream/{}": "AudioTrimmerModal: audio de faixa nao baixada",
 }
 MINIPLAYER_STATE = {
     "title": "Faixa de teste",
