@@ -83,6 +83,17 @@ export const QueueItem = ({ item, removeFromQueue, setCurrentSong, job, onRetry 
                         className={`flex-shrink-0 ${statusColor} ${isDownloading && displayStatus !== 'processing' ? 'animate-spin' : ''}`}
                     />
                     <span className={`text-xs font-medium ${statusColor}`}>{getStatusLabel()}</span>
+                    {job?.resolution && (
+                        <span
+                            className={`text-[10px] truncate ${
+                                typeof item?.quality === 'string' && item.quality.endsWith('p') && parseInt(job.resolution) < parseInt(item.quality)
+                                    ? 'text-amber-400/90'
+                                    : 'text-on-surface-variant/60'
+                            }`}
+                        >
+                            — {job.resolution}
+                        </span>
+                    )}
                     {isErrorItem && error && (
                         <span className="text-[10px] text-red-400/70 truncate">— {error}</span>
                     )}
