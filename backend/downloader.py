@@ -628,7 +628,10 @@ def download_with_retries(job_id: str, request):
                     import telegram_sync
                     telegram_sync.trigger_upload_if_enabled(full_final_path, info.get('title', 'Unknown'))
                     
-                    print(f"  \033[32mOK SUCESSO! Download concluído usando o método: {strat_name}\033[0m\n")
+                    # Mostra o protocolo realmente usado: o nome do metodo nao garante que o stream veio por ele
+                    # (o metodo SABR, por exemplo, so e possivel com um yt-dlp que saiba baixar SABR).
+                    stream_protocol = next((f.get('protocol') for f in (info.get('requested_formats') or []) if f.get('vcodec') != 'none'), info.get('protocol'))
+                    print(f"  \033[32mOK SUCESSO! Download concluído usando o método: {strat_name} (protocolo: {stream_protocol})\033[0m\n")
 
             
             if strat.get("use_proxy"):
