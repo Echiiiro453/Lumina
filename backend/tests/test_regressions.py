@@ -470,3 +470,57 @@ def test_studio_library_lists_separated_tracks(client):
     sizes = {stem["name"]: stem["size"] for stem in entry["stems"]}
     assert sizes == {"vocals.mp3": "500 B", "no_vocals.mp3": "2.0 KB"}
     assert entry["stems"][0]["path"].startswith("AppMusica_Studio/htdemucs/Faixa de Teste/")
+
+
+# ── Scrap de playlists: helpers do magic_parsers ──────────────────────────────
+
+
+def test_spotify_entity_artists_from_track_and_playlist_entities():
+    from magic_parsers import _spotify_entity_artists
+
+    track = {"name": "Faixa", "artists": [{"name": "Artista A"}, {"name": "Artista B"}]}
+    assert _spotify_entity_artists(track) == "Artista A, Artista B"
+    playlist = {"subtitle": "Artista A, Artista B"}
+    assert _spotify_entity_artists(playlist) == "Artista A, Artista B"
+    assert _spotify_entity_artists({}) == ""
+
+
+def test_apple_clean_title_strips_storefront_suffixes():
+    from magic_parsers import _apple_clean_title
+
+    assert _apple_clean_title("\u200eToday's Hits - Playlist - Apple Music") == "Today's Hits"
+    assert _apple_clean_title("Hits do momento \u2014 playlist \u2014 Apple\u00a0Music") == "Hits do momento"
+    assert _apple_clean_title("After Hours on Apple Music") == "After Hours"
+    assert _apple_clean_title("Nome da musica - Song - Apple Music") == "Nome da musica"
+    assert _apple_clean_title("") == ""
+
+
+def test_apple_entries_from_serialized_data():
+    import json
+
+    from magic_parsers import _apple_entries_from_serialized
+
+    payload = {"data": [{
+        "sections": [
+            {"items": [
+                {"id": "track-lockup - pl.x - 1", "title": "Faixa Um", "artistName": "Artista Um", "duration": 187000},
+                {"id": "track-lockup - pl.x - 2", "title": "Faixa Dois", "artistName": "Artista Dois", "duration": 201000},
+                {"id": "album-lockup - al.y", "title": "Album Solto", "artistName": "Artista Um", "duration": 0},
+            ]},
+            {"items": [
+                {"id": "track-lockup - pl.x - 1", "title": "Faixa Um", "artistName": "Artista Um", "duration": 187000},
+            ]},
+        ],
+    }]}
+    html = (
+        '<script type="application/json" id="serialized-server-data">'
+        + json.dumps(payload)
+        + "</script>"
+    )
+    entries = _apple_entries_from_serialized(html)
+    assert len(entries) == 2  # álbum de fora e faixa repetida não entram
+    assert entries[0]["title"] == "Artista Um Faixa Um"
+    assert entries[0]["duration"] == 187
+    assert entries[0]["url"] == "ytsearch1:Artista Um Faixa Um audio"
+
+    assert _apple_entries_from_serialized("<html>sem script</html>") == []

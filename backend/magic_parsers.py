@@ -113,6 +113,92 @@ def _spotipy_fetch(url_type, item_id):
 
     return None, False, "Spotify", None, None
 
+def _spotify_entity_artists(entity):
+    """Artistas de uma entidade do embed do Spotify.
+
+    Faixas usam 'artists' (lista); playlists e álbuns trazem 'subtitle' com os
+    nomes já formatados. Devolve '' quando não há nada.
+    """
+    if isinstance(entity.get("artists"), list):
+        nomes = []
+        for item in entity["artists"]:
+            if isinstance(item, dict):
+                name = item.get("name", "")
+            else:
+                name = str(item)
+            if name:
+                nomes.append(name)
+        if nomes:
+            return ", ".join(nomes)
+    subtitle = entity.get("subtitle")
+    return subtitle if isinstance(subtitle, str) else ""
+
+
+def _apple_clean_title(title):
+    """Remove a marca LRM e sufixos da Apple ('- Playlist - Apple Music' etc.)."""
+    title = (title or "").replace("\u200e", "").replace("\ufeff", "").strip()
+    title = re.sub(r"\s+on\s+Apple\s*Music.*\Z", "", title, flags=re.IGNORECASE)
+    title = re.sub(r"\s*[-\u2014\u2013\u00b7]\s*(playlist|album|song|single|ep|music video).*\Z", "", title, flags=re.IGNORECASE)
+    title = re.sub(r"\s*[-\u2014\u2013]\s*apple\s*music\Z", "", title, flags=re.IGNORECASE)
+    return title.strip()
+
+
+def _apple_entries_from_serialized(html):
+    """Faixas do JSON 'serialized-server-data' que a Apple embute na página.
+
+    Cada faixa aparece como um 'track-lockup' com artistName, title e duration
+    (em milissegundos). É o caminho principal hoje: o token da amp-api não vem
+    mais no bundle index*.js, então a API nem é tentada.
+    """
+    import json
+
+    match = re.search(
+        r'<script[^>]*type="application/json"[^>]*id="serialized-server-data"[^>]*>(.*?)</script>',
+        html,
+        re.DOTALL,
+    )
+    if not match:
+        return []
+    try:
+        data = json.loads(match.group(1))
+    except ValueError:
+        return []
+
+    found = []
+
+    def walk(node):
+        if isinstance(node, dict):
+            artist = node.get("artistName")
+            title = node.get("title")
+            if artist and title:
+                kind = "track" if str(node.get("id", "")).startswith("track-lockup") else "other"
+                found.append((kind, str(artist), str(title), int(node.get("duration") or 0)))
+            for value in node.values():
+                walk(value)
+        elif isinstance(node, list):
+            for item in node:
+                walk(item)
+
+    walk(data)
+    rows = [row for row in found if row[0] == "track"] or found
+
+    seen = set()
+    entries = []
+    for _kind, artist, title, duration_ms in rows:
+        if (artist, title) in seen:
+            continue
+        seen.add((artist, title))
+        query = f"{artist} {title}".strip()
+        entries.append({
+            "id": f"apple_magic_data_{len(entries)}",
+            "url": f"ytsearch1:{query} audio",
+            "title": query,
+            "duration": int(duration_ms / 1000) if duration_ms else 0,
+            "thumbnail": "",
+        })
+    return entries
+
+
 def parse_spotify(url: str):
     import re
     from concurrent.futures import ThreadPoolExecutor
@@ -205,8 +291,12 @@ def parse_spotify(url: str):
                     }, True, "Spotify", cover_url, url
                     
             elif url_type == "track":
-                t_name = entity.get('name', '')
-                t_artist = entity.get('subtitle', '')
+                t_name = entity.get('name', '') or entity.get('title', '')
+                t_artist = _spotify_entity_artists(entity)
+                if not t_name:
+                    # Embed sem dados (faixa indisponível?): devolve a URL original
+                    # para o yt-dlp tentar, em vez de gerar uma busca vazia.
+                    return None, True, "Spotify", cover_url, url
                 sq = f"{t_artist} {t_name}".strip()
                 new_url = f"ytsearch1:{sq} audio"
                 return None, True, "Spotify", cover_url, new_url
@@ -373,9 +463,10 @@ def parse_apple_music(url: str):
     title_match = re.search(r'<title>(.*?)</title>', html, re.IGNORECASE)
     clean_title = ""
     if title_match:
-        clean_title = re.sub(r' \| Spotify.*', '', title_match.group(1))
-        clean_title = re.sub(r' on Apple Music.*', '', clean_title)
-        clean_title = clean_title.replace("Song ·", "").replace("Album ·", "").strip()
+        raw_title = re.sub(r' \| Spotify.*', '', title_match.group(1))
+        raw_title = re.sub(r' on Apple Music.*', '', raw_title)
+        raw_title = raw_title.replace("Song ·", "").replace("Album ·", "")
+        clean_title = _apple_clean_title(raw_title)
     
     cover_match = re.search(r'<meta property="og:image" content="([^"]+)"', html)
     cover_url = cover_match.group(1) if cover_match else ""
@@ -396,10 +487,18 @@ def parse_apple_music(url: str):
     
     is_playlist_or_album = False
     entries = []
-    
+
+    # Caminho principal: as faixas já vêm embutidas na página (com artista e
+    # duração), no JSON serialized-server-data.
+    entries = _apple_entries_from_serialized(html)
+    for entry in entries:
+        entry["thumbnail"] = cover_url
+    if entries:
+        is_playlist_or_album = True
+
     url_match = re.search(r'/([a-z]{2})/(playlist|album)/[^/]+/([^/?]+)', url)
     
-    if token and url_match:
+    if not entries and token and url_match:
         storefront = url_match.group(1)
         item_type = url_match.group(2)
         item_id = url_match.group(3)
