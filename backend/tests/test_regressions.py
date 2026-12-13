@@ -524,3 +524,58 @@ def test_apple_entries_from_serialized_data():
     assert entries[0]["url"] == "ytsearch1:Artista Um Faixa Um audio"
 
     assert _apple_entries_from_serialized("<html>sem script</html>") == []
+
+
+# ── Spotify: playlist completa via pathfinder ─────────────────────────────────
+
+
+def _item_pathfinder(indice):
+    return {
+        "itemV2": {
+            "data": {
+                "name": f"Faixa {indice}",
+                "artists": {"items": [{"profile": {"name": f"Artista {indice}"}}]},
+                "trackDuration": {"totalMilliseconds": 100000 + indice},
+            }
+        }
+    }
+
+
+def test_spotify_playlist_full_paginates_until_total(monkeypatch):
+    import magic_parsers
+
+    chamadas = []
+
+    def pagina_fake(uri, offset, token):
+        chamadas.append((uri, offset, token))
+        if offset == 0:
+            return [_item_pathfinder(i) for i in range(100)], 137
+        if offset == 100:
+            return [_item_pathfinder(i) for i in range(100, 137)], 137
+        return [], 137
+
+    monkeypatch.setattr(magic_parsers, "_spotify_pathfinder_page", pagina_fake)
+    entries = magic_parsers._spotify_playlist_full("abc123", "token-teste")
+
+    assert chamadas == [("spotify:playlist:abc123", 0, "token-teste"), ("spotify:playlist:abc123", 100, "token-teste")]
+    assert len(entries) == 137
+    assert entries[0]["title"] == "Artista 0 Faixa 0"
+    assert entries[0]["duration"] == 100
+    assert entries[0]["url"] == "ytsearch1:Artista 0 Faixa 0 audio"
+    assert entries[136]["title"] == "Artista 136 Faixa 136"
+
+
+def test_spotify_playlist_full_returns_none_when_a_page_fails(monkeypatch):
+    import magic_parsers
+
+    monkeypatch.setattr(magic_parsers, "_spotify_pathfinder_page", lambda uri, offset, token: (None, None))
+    assert magic_parsers._spotify_playlist_full("abc", "tok") is None
+
+
+def test_spotify_embed_token_reads_anonymous_session():
+    from magic_parsers import _spotify_embed_token
+
+    dados = {"props": {"pageProps": {"state": {"settings": {"session": {"accessToken": "abc", "isAnonymous": True}}}}}}
+    assert _spotify_embed_token(dados) == "abc"
+    assert _spotify_embed_token({}) is None
+    assert _spotify_embed_token({"props": {"pageProps": {"state": {}}}}) is None

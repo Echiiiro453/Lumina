@@ -199,6 +199,94 @@ def _apple_entries_from_serialized(html):
     return entries
 
 
+# Paginacao de playlists do web player anonimo. O token de acesso vem embutido
+# na propria pagina de embed (props.pageProps.state.settings.session), e a consulta
+# GraphQL paginada (fetchPlaylistContents) aceita so o Bearer. Rotacionado pela
+# Spotify de tempos em tempos: PersistedQueryNotFound => atualizar o hash.
+_SPOTIFY_PATHFINDER_URL = "https://api-partner.spotify.com/pathfinder/v2/query"
+_SPOTIFY_PLAYLIST_HASH = "9d10e82a075b6d371a5a8161fc8b1b802ca55971d52bb79d127a0251a432c57e"
+_SPOTIFY_PAGE_SIZE = 100
+
+
+def _spotify_embed_token(next_data):
+    """Token de acesso anonimo embutido na pagina de embed (ou None)."""
+    sessao = (
+        ((next_data.get("props") or {}).get("pageProps") or {}).get("state") or {}
+    ).get("settings") or {}
+    sessao = sessao.get("session") or {}
+    return sessao.get("accessToken")
+
+
+def _spotify_pathfinder_page(uri, offset, token):
+    """Uma pagina de fetchPlaylistContents; devolve (items, totalCount) ou (None, None)."""
+    from curl_cffi import requests as cffi_requests
+    from config import CHROME_IMPERSONATE
+
+    corpo = {
+        "variables": {"uri": uri, "offset": offset, "limit": _SPOTIFY_PAGE_SIZE, "includeEpisodeContentRatingsV2": True},
+        "operationName": "fetchPlaylistContents",
+        "extensions": {"persistedQuery": {"version": 1, "sha256Hash": _SPOTIFY_PLAYLIST_HASH}},
+    }
+    try:
+        resposta = cffi_requests.post(
+            _SPOTIFY_PATHFINDER_URL,
+            json=corpo,
+            headers={
+                "authorization": f"Bearer {token}",
+                "accept": "application/json",
+                "content-type": "application/json;charset=UTF-8",
+            },
+            timeout=15,
+            impersonate=CHROME_IMPERSONATE,
+        )
+        if resposta.status_code != 200:
+            return None, None
+        conteudo = (resposta.json().get("data") or {}).get("playlistV2", {}).get("content") or {}
+        return conteudo.get("items") or [], conteudo.get("totalCount")
+    except Exception:
+        return None, None
+
+
+def _spotify_playlist_full(item_id, token):
+    """Todas as faixas de uma playlist via pathfinder (100 por pagina).
+
+    Devolve a lista de entries no mesmo formato do caminho de embed, ou None se
+    qualquer pagina falhar (o chamador cai no embed, com as primeiras 100).
+    """
+    uri = f"spotify:playlist:{item_id}"
+    entries = []
+    offset = 0
+    total = None
+    for _pagina in range(100):  # teto de 10 mil faixas
+        items, total = _spotify_pathfinder_page(uri, offset, token)
+        if items is None:
+            return None
+        if not items:
+            break
+        for item in items:
+            dados = (item.get("itemV2") or {}).get("data") or {}
+            nome = dados.get("name") or ""
+            if not nome:
+                continue
+            artistas = ", ".join(
+                (artista.get("profile") or {}).get("name") or ""
+                for artista in (dados.get("artists") or {}).get("items") or []
+            )
+            duracao_ms = (dados.get("trackDuration") or {}).get("totalMilliseconds") or 0
+            busca = f"{artistas} {nome}".strip()
+            entries.append({
+                "id": f"spotify_pathfinder_{len(entries)}",
+                "url": f"ytsearch1:{busca} audio",
+                "title": busca,
+                "duration": int(duracao_ms / 1000),
+                "thumbnail": "",
+            })
+        offset += len(items)
+        if total and offset >= total:
+            break
+    return entries
+
+
 def parse_spotify(url: str):
     import re
     from concurrent.futures import ThreadPoolExecutor
@@ -252,6 +340,7 @@ def parse_spotify(url: str):
         if match:
             data = json.loads(match.group(1))
             entity = data.get('props', {}).get('pageProps', {}).get('state', {}).get('data', {}).get('entity', {})
+            anon_token = _spotify_embed_token(data)
             
             cover_url = ''
             if entity.get('coverArt') and entity['coverArt'].get('sources'):
@@ -282,9 +371,20 @@ def parse_spotify(url: str):
                         'thumbnail': t_cover
                     })
                 
+                limitado = len(entries) == 100
+                if url_type == "playlist" and anon_token:
+                    # O embed so entrega as primeiras ~100 faixas; a API do web
+                    # player devolve a playlist inteira (mesmo para milhares).
+                    completas = _spotify_playlist_full(item_id, anon_token)
+                    if completas:
+                        entries = completas
+                        limitado = False
+                for entry in entries:
+                    if not entry.get('thumbnail'):
+                        entry['thumbnail'] = cover_url
                 if entries:
                     return {
-                        'title': playlist_name + (" (Limitado a 100)" if len(entries) == 100 else ""),
+                        'title': playlist_name + (" (Limitado a 100)" if limitado else ""),
                         'uploader': owner,
                         'entries': entries,
                         'thumbnail': cover_url
