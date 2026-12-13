@@ -1,6 +1,5 @@
 <div align="center">
-  <img src="fotos/LL.jpg" alt="Lumina Logo" width="150" height="150" style="border-radius: 20%; margin-bottom: 20px;"/>
-  <h1>Lumina 4.0.0</h1>
+  <h1>Lumina 4.2.0</h1>
   <p>A professional, lightweight, and incredibly fast solution for downloading high-fidelity music and videos from YouTube, Spotify, and Apple Music without ads, cookies, or limits.</p>
 
   [![Website](https://img.shields.io/badge/Website-Visit%20Page-ff0050?style=for-the-badge&logo=github)](https://Echiiiro453.github.io/youtubeMusicDownload/)
@@ -21,7 +20,6 @@ Most open-source video downloaders use outdated UI frameworks, consume gigabytes
 Built on an ultra-lightweight **React + PyWebView** architecture, Lumina consumes a fraction of the RAM of standard desktop apps while providing a dynamic *Material You* UI. Under the hood, it uses advanced **Client Impersonation** (Android VR, iOS, Web Creator) combined with an embedded Node.js engine to bypass JavaScript challenges, ensuring you get **True 4K HDR** downloads. It also securely supports your browser cookies for downloading age-restricted or premium content!
 
 <div align="center">
-  <img src="fotos/4997249450707192834.jpg" alt="Lumina Dashboard" width="800" style="border-radius: 10px; box-shadow: 0 4px 8px rgba(0,0,0,0.2);"/>
 </div>
 
 ### Quick Start (No Installation Required)
@@ -42,7 +40,6 @@ Lumina requires absolutely no installation or registry changes. It is a 100% por
 - **Anti-Ban Architecture**: 16 layers of evasion including rotating proxies, fallback clients, and embedded JS deciphering.
 
 <div align="center">
-  <img src="fotos/4997249450707192836.jpg" alt="Lumina Studio AI" width="800" style="border-radius: 10px; margin-top: 20px; box-shadow: 0 4px 8px rgba(0,0,0,0.2);"/>
 </div>
 
 ### 📦 Full Setup (For Developers)
@@ -60,12 +57,11 @@ cd ..
 
 # 3. Setup Python Backend Environment (Python 3.10+ Required)
 cd backend
-python -m venv venv
-venv\Scripts\activate
-pip install -r requirements.txt
+uv venv .venv
+uv pip install --python .venv/Scripts/python.exe -r requirements.txt  # requer git: o yt-dlp vem de um ramo
 
 # 4. Compile the final portable .exe
-python build_exe.py
+.\.venv\Scripts\python.exe build_exe.py
 ```
 
 ### 🐧 Linux Usage
@@ -84,7 +80,6 @@ A maioria dos baixadores de vídeo open-source usa interfaces antigas, consome g
 Construído em uma arquitetura ultraleve de **React + PyWebView**, o Lumina consome uma fração da RAM de apps convencionais, mantendo um design dinâmico *Material You*. Por trás dos panos, ele usa **Personificação de Cliente** (Android VR, iOS, Web Creator) combinado com um motor Node.js embutido para burlar desafios de JavaScript. Isso garante downloads em **4K HDR Real**, além de contar com suporte nativo e seguro para os cookies do seu navegador, permitindo baixar conteúdos restritos de forma nativa!
 
 <div align="center">
-  <img src="fotos/4997249450707192834.jpg" alt="Dashboard do Lumina" width="800" style="border-radius: 10px; box-shadow: 0 4px 8px rgba(0,0,0,0.2);"/>
 </div>
 
 ### Começo Rápido (Sem Instalação)
@@ -105,7 +100,6 @@ O Lumina não requer instalação e não suja o registro do seu sistema. Ele é 
 - **Arquitetura Anti-Ban**: 16 camadas de evasão incluindo proxies rotativos, clientes de fallback e quebra nativa de criptografia JS.
 
 <div align="center">
-  <img src="fotos/4997249450707192835.jpg" alt="Recursos do Lumina" width="800" style="border-radius: 10px; margin-top: 20px; box-shadow: 0 4px 8px rgba(0,0,0,0.2);"/>
 </div>
 
 ### 📦 Setup Completo (Para Desenvolvedores)
@@ -123,12 +117,11 @@ cd ..
 
 # 3. Configurar Ambiente Python (Requer Python 3.10+)
 cd backend
-python -m venv venv
-venv\Scripts\activate
-pip install -r requirements.txt
+uv venv .venv
+uv pip install --python .venv/Scripts/python.exe -r requirements.txt  # requer git: o yt-dlp vem de um ramo
 
 # 4. Compilar o .exe final
-python build_exe.py
+.\.venv\Scripts\python.exe build_exe.py
 ```
 
 ### 🐧 Uso no Linux

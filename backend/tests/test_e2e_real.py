@@ -311,3 +311,131 @@ def test_real_audio_download_mp3(client, isolated_data):
     assert downloaded_file.is_relative_to(downloads_dir)
     assert downloaded_file.is_file(), f"Arquivo não encontrado: {downloaded_file}"
     assert downloaded_file.stat().st_size > 10_000, "Arquivo MP3 gerado está vazio ou pequeno demais"
+
+
+# ── 8. Vídeo acima de 1080p (trecho curto, medido com o ffprobe) ─────────────
+
+
+@pytest.mark.live
+def test_real_video_download_above_1080p(tmp_path):
+    """Com as opções do app, o método padrão precisa entregar 2160p em um vídeo que oferece essa altura."""
+    import shutil
+    import subprocess
+
+    import yt_dlp
+    from downloader import build_ydl_opts_for_strategy
+    from routers.downloads import DownloadRequest
+
+    if not shutil.which("ffprobe"):
+        pytest.skip("ffprobe não instalado")
+    request = DownloadRequest(
+        url="https://www.youtube.com/watch?v=aqz-KE-bpKQ",
+        quality="2160p",
+        mode="video",
+        video_codec="auto",
+    )
+    options = dict(build_ydl_opts_for_strategy("live-2160p", request, {"name": "ytdlp_default", "use_cookies": True}))
+
+    class Quiet:
+        def debug(self, message):
+            pass
+
+        def warning(self, message):
+            pass
+
+        def error(self, message):
+            pass
+
+    options.update(
+        {
+            "logger": Quiet(),
+            "quiet": True,
+            "writethumbnail": False,
+            "sleep_interval": 0,
+            "max_sleep_interval": 0,
+            "outtmpl": str(tmp_path / "trecho.%(ext)s"),
+        }
+    )
+    options.pop("progress_hooks", None)
+    # Baixa só os 4 primeiros segundos: o suficiente para medir a resolução do arquivo.
+    options["download_ranges"] = lambda info_dict, ydl: [{"start_time": 0, "end_time": 4}]
+    with yt_dlp.YoutubeDL(options) as ydl:
+        ydl.extract_info(request.url, download=True)
+
+    videos = [path for path in tmp_path.iterdir() if path.suffix == ".mp4"]
+    assert videos, "nenhum arquivo de vídeo foi gerado"
+    probe = subprocess.run(
+        [
+            "ffprobe",
+            "-v",
+            "error",
+            "-select_streams",
+            "v:0",
+            "-show_entries",
+            "stream=height",
+            "-of",
+            "csv=p=0",
+            str(videos[0]),
+        ],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    height = int(probe.stdout.strip() or 0)
+    assert height >= 1440, f"O arquivo saiu em {height}p; era esperado acima de 1080p"
+
+
+# ── 9. SABR pelo próprio mecanismo do app (exige o yt-dlp do ramo SABR) ────────
+
+
+@pytest.mark.live
+def test_real_sabr_strategy_selects_sabr_formats():
+    """A estratégia sabr_live deve escolher vídeo e áudio pelo protocolo SABR.
+
+    Depende do yt-dlp do ramo feat/youtube/sabr (pinado em requirements.txt):
+    com o yt-dlp oficial não existe download por SABR e este teste falha.
+    """
+    import yt_dlp
+
+    from downloader import build_ydl_opts_for_strategy
+    from routers.downloads import DownloadRequest
+
+    request = DownloadRequest(
+        url="https://www.youtube.com/watch?v=aqz-KE-bpKQ",
+        quality="2160p",
+        mode="video",
+        video_codec="auto",
+    )
+    strategy = {
+        "name": "sabr_live",
+        "sabr": True,
+        "use_cookies": True,
+        "extractor_args_override": {
+            "youtubepot-bgutilhttp": {"base_url": ["http://127.0.0.1:4416"]},
+            "youtube": {"formats": ["duplicate"]},
+        },
+    }
+    options = dict(build_ydl_opts_for_strategy("live-sabr", request, strategy))
+
+    class Quiet:
+        def debug(self, message):
+            pass
+
+        def warning(self, message):
+            pass
+
+        def error(self, message):
+            pass
+
+    options.update({"logger": Quiet(), "quiet": True, "writethumbnail": False})
+    options.pop("progress_hooks", None)
+    assert "[protocol=sabr]" in options["format"], options["format"]
+
+    with yt_dlp.YoutubeDL(options) as ydl:
+        info = ydl.extract_info(request.url, download=False)
+    chosen = info.get("requested_formats") or [info]
+    video = next((f for f in chosen if f.get("vcodec") != "none"), {})
+    audio = next((f for f in chosen if f.get("acodec") != "none"), {})
+    assert video.get("protocol") == "sabr", f"vídeo escolhido: {video.get('format_id')} {video.get('protocol')}"
+    assert (video.get("height") or 0) >= 1440, f"altura escolhida: {video.get('height')}"
+    assert audio.get("protocol") == "sabr", f"áudio escolhido: {audio.get('format_id')} {audio.get('protocol')}"

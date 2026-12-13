@@ -111,18 +111,27 @@ def run_server():
 
 import time
 
+def _app_page_ready():
+    """True quando o servidor já entrega a página do app (a porta pode abrir antes disso)."""
+    import urllib.request
+
+    try:
+        with urllib.request.urlopen("http://127.0.0.1:8000/", timeout=1) as response:
+            return response.status == 200
+    except Exception:
+        return False
+
+
 def wait_and_load(window):
-    # Polling the local port until uvicorn is ready
-    for _ in range(60):
-        try:
-            with socket.create_connection(("127.0.0.1", 8000), timeout=1):
-                # Pequena pausa para garantir que o WebView2 terminou de renderizar o HTML de loading
-                # antes de fazer load_url — evita a tela preta em PCs rápidos
-                time.sleep(1.5)
-                window.load_url(f'http://127.0.0.1:8000/?t={int(time.time())}')
-                return
-        except OSError:
-            time.sleep(0.5)
+    # Espera o servidor entregar a página do app (não só abrir a porta) e dá um
+    # instante para o WebView2 pintar a tela de carregamento antes de trocar de página.
+    # Antes havia uma pausa fixa de 1,5 s aqui, que pesava na abertura.
+    for _ in range(120):
+        if _app_page_ready():
+            time.sleep(0.3)
+            window.load_url(f'http://127.0.0.1:8000/?t={int(time.time())}')
+            return
+        time.sleep(0.25)
     print("Falha: O servidor demorou muito para iniciar.")
 
 import pystray
@@ -158,6 +167,13 @@ def create_tray_icon(window):
     def exit_app(icon, item):
         icon.stop()
         window.destroy()
+        # Termina o servidor de tokens junto com o app: o os._exit não roda a
+        # limpeza do uvicorn e deixaria o node.exe órfão em segundo plano.
+        try:
+            if main.bgutil_process:
+                main.bgutil_process.terminate()
+        except Exception:
+            pass
         os._exit(0)
 
     menu = pystray.Menu(
@@ -220,6 +236,11 @@ def start_desktop():
             
     # Inicia a janela com private_mode=False para não apagar o localStorage
     webview.start(on_loaded, private_mode=False)
+    try:
+        if main.bgutil_process:
+            main.bgutil_process.terminate()
+    except Exception:
+        pass
     os._exit(0)
 
 if __name__ == "__main__":

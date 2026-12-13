@@ -2127,7 +2127,7 @@ export function PlayerBar({ currentSong, onClose, onFinish, onNext, onPrev, isSh
             fetch(`${window.location.protocol}//${window.location.hostname}:8000/api/scrobble`, {
               method: 'POST',
               headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({ artist, title })
+              body: JSON.stringify({ artist, title, album: metadata?.album || '', duration: dur })
             }).catch(()=>{});
           }
         } catch { /* Scrobbling must never interrupt playback. */ }

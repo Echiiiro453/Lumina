@@ -71,6 +71,7 @@ class JobState:
     speed_str: Optional[str] = None
     total_bytes_str: Optional[str] = None
     downloaded_bytes_str: Optional[str] = None
+    resolution: Optional[str] = None  # Altura real entregue em modo video (ex.: "2160p")
 
 jobs: Dict[str, JobState] = {}
 download_queue: asyncio.Queue = asyncio.Queue()
@@ -379,7 +380,21 @@ def build_ydl_opts_for_strategy(job_id: str, request, strategy: dict):
     if js_runtimes:
         ydl_opts["js_runtimes"] = js_runtimes
     ydl_opts["remote_components"] = ["ejs:github"]
-    if 'format' in strategy:
+    if strategy.get("sabr"):
+        # Formato SABR consciente da qualidade pedida (estrito: só SABR, sem alternativa).
+        height = None
+        quality = getattr(request, 'quality', '')
+        if isinstance(quality, str) and quality.endswith('p') and quality[:-1].isdigit():
+            height = int(quality[:-1])
+        if request.mode == 'video':
+            if height:
+                comparator = '>=' if height >= 1440 else '<='
+                ydl_opts['format'] = f'bv[protocol=sabr][height{comparator}{height}]+ba[protocol=sabr]'
+            else:
+                ydl_opts['format'] = 'bv[protocol=sabr]+ba[protocol=sabr]'
+        else:
+            ydl_opts['format'] = 'ba[protocol=sabr]'
+    elif 'format' in strategy:
         ydl_opts['format'] = strategy['format']
     
     if strategy.get("use_cookies") and getattr(request, 'cookies_path', None):
@@ -410,12 +425,25 @@ def build_ydl_opts_for_strategy(job_id: str, request, strategy: dict):
     
     return base_opts
 
-def download_with_retries(job_id: str, request):
-    print(f"\n\033[1;35m[+] INICIANDO SMART DOWNLOAD:\033[0m \033[36m{request.url}\033[0m")
+def strategies_for(request):
+    """Lista de métodos de download, na ordem em que serão tentados.
+
+    O downloader SABR não suporta recortes (download_ranges): quando o pedido tem
+    recorte, o método sabr_live é pulado em vez de falhar e atrasar a fila.
+    """
     strategies = [
         {"name": "ytdlp_default", "use_cookies": True},
         {"name": "ytdlp_default_nocookies", "use_cookies": False},
-        {"name": "sabr_live", "format": "ba[protocol=sabr]+bv[protocol=sabr]/bestvideo+bestaudio/best", "use_cookies": True, "client": "web", "extractor_args_override": {'youtubepot-bgutilhttp': {'base_url': ['http://127.0.0.1:4416']}, 'youtube': {'formats': ['duplicate'], 'player_client': ['web'], 'webpage_client': ['web']}}},
+        # Alternativa medida em 2026-12-12: este cliente entrega ate 2160p (VP9/AV1) por https,
+        # com ou sem cookies, e funciona tambem no download de trechos.
+        {"name": "tv_samsung", "use_cookies": True, "client": "tv_samsung"},
+        # SABR de verdade: exige a versao do yt-dlp do ramo feat/youtube/sabr (pinada em
+        # requirements.txt). Nao forçamos player_client=web: medido em 2026-12-12, o YouTube
+        # rejeita o token GVS gerado para esse cliente; pelos clientes padrao o SABR funciona,
+        # com e sem cookies. O formato é construído em build_ydl_opts_for_strategy pela
+        # qualidade pedida, e é estrito: sem alternativa fora do SABR, para não concluir um
+        # pedido de 2160p com outra qualidade.
+        {"name": "sabr_live", "sabr": True, "use_cookies": True, "extractor_args_override": {'youtubepot-bgutilhttp': {'base_url': ['http://127.0.0.1:4416']}, 'youtube': {'formats': ['duplicate']}}},
         {"name": "tv_embedded", "use_cookies": True, "client": "tv_embedded"},
         {"name": "web_embedded", "use_cookies": True, "client": "web_embedded", "impersonate": "chrome"},
         {"name": "web_safari", "use_cookies": True, "client": "web_safari", "impersonate": "safari"},
@@ -428,13 +456,23 @@ def download_with_retries(job_id: str, request):
         {"name": "mweb", "use_cookies": True, "client": "mweb", "impersonate": "chrome"},
         {"name": "force_ipv4", "use_cookies": True, "client": "web", "source_address": "0.0.0.0"},
         {"name": "force_ipv6", "use_cookies": True, "client": "web", "source_address": "::"},
-        {"name": "fallback_1080p", "format": "bestvideo+bestaudio/best" if request.mode == 'video' else None, "use_cookies": True, "client": "web", "impersonate": "chrome"},
-        {"name": "fallback_quality", "format": "bestvideo[height<=720]+bestaudio/best" if request.mode == 'video' else "bestaudio[protocol^=http]", "use_cookies": True, "client": "web", "impersonate": "chrome"},
+        # Ultimas tentativas: sem forcar cliente. Medido em 2026-12-12 com yt-dlp 2026.11.23,
+        # sem cookies: o cliente "web" nao entrega nenhum formato de video, e so a escolha
+        # padrao do yt-dlp entrega acima de 1080p. Aqui tambem se aceita a melhor altura
+        # disponivel, para o download nao falhar quando a altura pedida nao existe.
+        {"name": "fallback_1080p", "format": "bestvideo+bestaudio/best" if request.mode == 'video' else None, "use_cookies": True},
+        {"name": "fallback_quality", "format": "bestvideo[height<=720]+bestaudio/best" if request.mode == 'video' else "bestaudio[protocol^=http]", "use_cookies": True},
         {"name": "ytmusic_fallback", "use_ytmusic_search": True, "use_cookies": True, "client": "web_embedded", "impersonate": "chrome"} if request.mode != 'video' and getattr(request, 'title', None) else None,
         {"name": "invidious_fallback", "use_invidious": True, "use_cookies": False, "client": "web", "impersonate": "chrome"},
         {"name": "proxy_survival", "format": "bestaudio[protocol^=http]", "use_cookies": False, "client": "web", "impersonate": "chrome", "use_proxy": True},
     ]
-    strategies = [s for s in strategies if s is not None]
+    has_trim = bool(getattr(request, 'start_time', None) or getattr(request, 'end_time', None))
+    return [s for s in strategies if s is not None and not (has_trim and s.get("sabr"))]
+
+
+def download_with_retries(job_id: str, request):
+    print(f"\n\033[1;35m[+] INICIANDO SMART DOWNLOAD:\033[0m \033[36m{request.url}\033[0m")
+    strategies = strategies_for(request)
 
     st = jobs.get(job_id)
     if not st or st.status == "cancelled": return
@@ -598,6 +636,17 @@ def download_with_retries(job_id: str, request):
                     st.status = "done"
                     st.progress = 100.0
                     st.filename = final_filename_relative
+                    if request.mode == 'video':
+                        delivered = info.get('height') or 0
+                        if not delivered:
+                            delivered = max((f.get('height') or 0 for f in (info.get('requested_formats') or [])), default=0)
+                        if delivered:
+                            st.resolution = f"{delivered}p"
+                            requested_height = int(request.quality[:-1]) if request.quality.endswith('p') and request.quality[:-1].isdigit() else None
+                            if requested_height and delivered < requested_height:
+                                print(f"  \033[33mAVISO Entregue em {delivered}p: a qualidade pedida ({requested_height}p) nao estava disponivel por nenhum metodo.\033[0m")
+                            else:
+                                print(f"  \033[36mQualidade entregue: {delivered}p\033[0m")
                     
                     # Extract the real YouTube video ID from yt-dlp info (authoritative source)
                     real_video_id = info.get('id') or getattr(request, 'video_id', None)
@@ -609,7 +658,10 @@ def download_with_retries(job_id: str, request):
                     import telegram_sync
                     telegram_sync.trigger_upload_if_enabled(full_final_path, info.get('title', 'Unknown'))
                     
-                    print(f"  \033[32mOK SUCESSO! Download concluído usando o método: {strat_name}\033[0m\n")
+                    # Mostra o protocolo realmente usado: o nome do metodo nao garante que o stream veio por ele
+                    # (o metodo SABR, por exemplo, so e possivel com um yt-dlp que saiba baixar SABR).
+                    stream_protocol = next((f.get('protocol') for f in (info.get('requested_formats') or []) if f.get('vcodec') != 'none'), info.get('protocol'))
+                    print(f"  \033[32mOK SUCESSO! Download concluído usando o método: {strat_name} (protocolo: {stream_protocol})\033[0m\n")
 
             
             if strat.get("use_proxy"):

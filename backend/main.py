@@ -1484,6 +1484,76 @@ def toggle_voice():
     return {"status": voice_engine.get_status()}
 # -------------------------------
 
+# --- SYSTEM: encerrar o aplicativo ---
+@app.post("/shutdown")
+def shutdown_app():
+    """Encerra o Lumina. A resposta é enviada antes de o processo sair."""
+    import threading
+
+    # A saída é imediata (os._exit), então o evento shutdown do uvicorn nunca roda:
+    # encerre aqui o servidor de tokens para não deixá-lo órfão em segundo plano.
+    try:
+        if bgutil_process:
+            bgutil_process.terminate()
+    except Exception:
+        pass
+
+    def _exit():
+        time.sleep(0.6)
+        os._exit(0)
+
+    threading.Thread(target=_exit, daemon=True).start()
+    return {"status": "shutting_down"}
+
+
+# --- LAST.FM: registrar o que o usuário está ouvindo ---
+class ScrobbleRequest(BaseModel):
+    artist: str
+    title: str
+    album: Optional[str] = ""
+    duration: Optional[float] = 0
+
+
+@app.get("/api/lastfm/status")
+def lastfm_status():
+    import lastfm
+    return lastfm.status()
+
+
+@app.post("/api/lastfm/connect")
+def lastfm_connect():
+    import lastfm
+    result = lastfm.connect()
+    if not result.get("ok"):
+        raise HTTPException(status_code=400, detail=result.get("detail"))
+    return result
+
+
+@app.post("/api/lastfm/poll")
+def lastfm_poll():
+    import lastfm
+    return lastfm.poll()
+
+
+@app.post("/api/lastfm/disconnect")
+def lastfm_disconnect():
+    import lastfm
+    return lastfm.disconnect()
+
+
+@app.post("/api/scrobble")
+def scrobble_track(request: ScrobbleRequest):
+    import lastfm
+    artist = request.artist.strip()
+    title = request.title.strip()
+    if not artist or not title:
+        raise HTTPException(status_code=400, detail="Artista e título são obrigatórios.")
+    result = lastfm.scrobble(artist, title, request.album or "", request.duration or 0)
+    if not result.get("ok"):
+        raise HTTPException(status_code=400, detail=result.get("detail"))
+    return result
+
+
 static_dir = get_resource_path("static")
 if os.path.exists(static_dir):
     app.mount("/", StaticFiles(directory=static_dir, html=True), name="static")

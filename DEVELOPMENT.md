@@ -8,7 +8,7 @@ Este documento serve como guia para desenvolvedores que desejam manter ou expand
   - `main.py`: Arquivo principal da aplicação. Inicia o servidor FastAPI e a janela do WebView nativa.
   - `downloader.py`: Motor de download utilizando `yt-dlp` e manipulação de metadados.
   - `database.py`: Gerenciamento do SQLite para controle de duplicatas e persistência (suporte a histórico e downloads em lote/singles).
-  - `AppMusica.spec`: Arquivo de configuração do PyInstaller para build.
+  - `build_exe.py`: Script do PyInstaller que gera o executável portátil.
 - **/frontend**: Código React (Vite + TailwindCSS).
   - `src/App.jsx`: Componente central. Gerencia o roteamento, fila global (WebSockets) e a interface principal.
   - `src/components/`: Componentes modulares como `PlaylistModal`, `SettingsModal`, `PlayerBar` e `LogViewerModal`.
@@ -41,12 +41,13 @@ Para gerar o arquivo `.exe` portátil (Windows):
    cd frontend
    npm run build
    ```
-2. Crie o executável via PyInstaller (requer `backend/AppMusica.spec`):
+2. Crie o executável com o script do PyInstaller (o ambiente precisa do `git`,
+   porque o yt-dlp vem de um ramo):
    ```bash
    cd backend
-   pyinstaller --noconfirm AppMusica.spec
+   .\.venv\Scripts\python.exe build_exe.py
    ```
-O executável final estará na pasta `backend/dist/AppMusica.exe`.
+O executável final estará na pasta `backend/dist`.
 
 ## Funcionalidades Principais
 

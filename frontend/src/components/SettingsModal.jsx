@@ -13,9 +13,9 @@ export function SettingsModal({ isOpen, onClose, isAuthenticated, organizeByArti
   const [isSyncing, setIsSyncing] = useState(false);
   const [syncResult, setSyncResult] = useState(null);
   const [activeLang, setActiveLang] = useState(getLanguage());
-  const [lastfmUser, setLastfmUser] = useState('');
-  const [lastfmPass, setLastfmPass] = useState('');
-  const [isSavingLastfm, setIsSavingLastfm] = useState(false);
+  const [lastfmState, setLastfmState] = useState({ configured: false, connected: false, username: '', pending: false });
+  const [isConnectingLastfm, setIsConnectingLastfm] = useState(false);
+  const lastfmPollRef = useRef(null);
   
   const [voiceStatus, setVoiceStatus] = useState('stopped');
   const [telegramToken, setTelegramToken] = useState('');
@@ -29,12 +29,16 @@ export function SettingsModal({ isOpen, onClose, isAuthenticated, organizeByArti
     }
   }, [isOpen]);
 
-  // Limpa o poll de voz quando o componente desmonta (evita setState após unmount)
+  // Limpa o poll de voz e do Last.fm quando o componente desmonta (evita setState após unmount)
   useEffect(() => {
     return () => {
       if (voicePollRef.current) {
         clearInterval(voicePollRef.current);
         voicePollRef.current = null;
+      }
+      if (lastfmPollRef.current) {
+        clearInterval(lastfmPollRef.current);
+        lastfmPollRef.current = null;
       }
     };
   }, []);
@@ -60,16 +64,40 @@ export function SettingsModal({ isOpen, onClose, isAuthenticated, organizeByArti
     }
   };
 
-  const handleSaveLastfm = async () => {
-    setIsSavingLastfm(true);
+  const handleConnectLastfm = async () => {
+    setIsConnectingLastfm(true);
     try {
-      await axios.post(`${apiUrl}/api/settings/lastfm`, { username: lastfmUser, password: lastfmPass });
-      alert(lastfmUser && lastfmPass ? "Login do Last.fm confirmado e salvo com sucesso!" : "Credenciais do Last.fm removidas.");
-    } catch(e) { 
-      alert(e.response?.data?.detail || "Erro ao conectar com Last.fm"); 
-    } finally {
-      setIsSavingLastfm(false);
+      await axios.post(`${apiUrl}/api/lastfm/connect`);
+      let tries = 0;
+      lastfmPollRef.current = setInterval(async () => {
+        tries += 1;
+        try {
+          const res = await axios.post(`${apiUrl}/api/lastfm/poll`);
+          if (res.data.connected) {
+            clearInterval(lastfmPollRef.current);
+            lastfmPollRef.current = null;
+            setLastfmState(prev => ({ ...prev, connected: true, username: res.data.username || prev.username }));
+            setIsConnectingLastfm(false);
+            return;
+          }
+        } catch { /* Ainda aguardando o usuário autorizar no navegador. */ }
+        if (tries >= 40) {
+          clearInterval(lastfmPollRef.current);
+          lastfmPollRef.current = null;
+          setIsConnectingLastfm(false);
+        }
+      }, 2500);
+    } catch (e) {
+      alert(e.response?.data?.detail || "Erro ao conectar com o Last.fm.");
+      setIsConnectingLastfm(false);
     }
+  };
+
+  const handleDisconnectLastfm = async () => {
+    try {
+      await axios.post(`${apiUrl}/api/lastfm/disconnect`);
+    } catch { /* Desconecta localmente mesmo se o servidor reclamar. */ }
+    setLastfmState(prev => ({ ...prev, connected: false, username: '' }));
   };
 
   const fetchVoiceStatus = async () => {
@@ -237,8 +265,8 @@ export function SettingsModal({ isOpen, onClose, isAuthenticated, organizeByArti
       axios.get(`${apiUrl}/api/settings/miniplayer_hotkey`)
         .then(res => setMiniplayerHotkey(res.data.hotkey))
         .catch(console.error);
-      axios.get(`${apiUrl}/api/settings/lastfm`)
-        .then(res => { setLastfmUser(res.data.username); setLastfmPass(res.data.password); })
+      axios.get(`${apiUrl}/api/lastfm/status`)
+        .then(res => setLastfmState(res.data))
         .catch(console.error);
       axios.get(`${apiUrl}/api/settings/telegram`)
         .then(res => { setTelegramToken(res.data.token); setTelegramChatId(res.data.chat_id); setTelegramEnabled(res.data.enabled !== false); })
@@ -836,42 +864,36 @@ export function SettingsModal({ isOpen, onClose, isAuthenticated, organizeByArti
                   </div>
                   <div>
                     <p className="text-sm font-medium text-on-surface">Last.fm Scrobbling</p>
-                    <p className="text-xs text-on-surface-variant">Registre automaticamente</p>
+                    <p className="text-xs text-on-surface-variant">Registre o que você ouve automaticamente</p>
                   </div>
                 </div>
-                <div className="grid grid-cols-2 gap-4 mt-3">
-                  <div className="space-y-2">
-                    <label className="text-xs font-medium text-on-surface-variant">Usuario</label>
-                    <input
-                      type="text"
-                      value={lastfmUser}
-                      onChange={(e) => setLastfmUser(e.target.value)}
-                      
-                      className="w-full bg-surface-variant rounded-xl px-4 py-3 text-sm text-on-surface outline-none"
-                    />
+                {!lastfmState.configured ? (
+                  <div className="bg-surface-variant rounded-xl p-4 mt-3 space-y-2 text-xs text-on-surface-variant leading-relaxed">
+                    <p>Para registrar suas músicas, o Lumina precisa de uma chave de API do Last.fm (gratuita).</p>
+                    <p>Crie a sua em <span className="text-primary font-medium">www.last.fm/api</span> e salve a chave e o segredo (uma por linha) no arquivo <code className="bg-black/40 px-1.5 py-0.5 rounded text-[11px]">lastfm_key.txt</code> na pasta de dados do Lumina, ou nas variáveis <code className="bg-black/40 px-1.5 py-0.5 rounded text-[11px]">LUMINA_LASTFM_KEY</code> e <code className="bg-black/40 px-1.5 py-0.5 rounded text-[11px]">LUMINA_LASTFM_SECRET</code>. Depois reabra as configurações.</p>
                   </div>
-                  <div className="space-y-2">
-                    <label className="text-xs font-medium text-on-surface-variant">Senha</label>
-                    <input
-                      type="password"
-                      value={lastfmPass}
-                      onChange={(e) => setLastfmPass(e.target.value)}
-                      
-                      className="w-full bg-surface-variant rounded-xl px-4 py-3 text-sm text-on-surface outline-none"
-                    />
+                ) : lastfmState.connected ? (
+                  <div className="flex items-center justify-between gap-3 mt-3 bg-green-500/10 border border-green-500/20 rounded-xl px-4 py-3">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <CheckCircle className="w-4 h-4 text-green-500 flex-shrink-0" />
+                      <p className="text-sm text-on-surface truncate">Conectado como <span className="font-bold">{lastfmState.username || 'usuário'}</span></p>
+                    </div>
+                    <button onClick={handleDisconnectLastfm} className="px-4 py-2 rounded-xl text-xs font-bold bg-surface-variant hover:bg-surface-variant/70 text-on-surface transition-colors flex-shrink-0">Desconectar</button>
                   </div>
-                </div>
-                  <div className="flex justify-end mt-4">
-                    <button 
-                      onClick={handleSaveLastfm}
-                      disabled={isSavingLastfm}
-                      className="px-6 py-2 bg-red-600 hover:bg-red-700 text-white rounded-xl text-sm font-bold disabled:opacity-50 transition-colors shadow-lg"
+                ) : (
+                  <div className="mt-3 space-y-3">
+                    <p className="text-xs text-on-surface-variant">Autorize o Lumina uma vez no navegador e as músicas que você ouvir passam a ser registradas automaticamente.</p>
+                    <button
+                      onClick={handleConnectLastfm}
+                      disabled={isConnectingLastfm}
+                      className="w-full py-3 bg-red-600 hover:bg-red-700 text-white rounded-xl text-sm font-bold disabled:opacity-50 transition-colors shadow-lg flex justify-center items-center gap-2"
                     >
-                      {isSavingLastfm ? 'Testando login...' : 'Salvar Login do Last.fm'}
+                      {isConnectingLastfm && <RefreshCw className="w-4 h-4 animate-spin" />}
+                      {isConnectingLastfm ? 'Aguardando autorização no navegador...' : 'Conectar com o Last.fm'}
                     </button>
                   </div>
+                )}
               </div>
-
               {/* Shutdown */}
               <div className="pt-4 mt-4">
                 <button

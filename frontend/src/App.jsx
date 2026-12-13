@@ -9,7 +9,6 @@ import { RippleButton } from './components/Ripple';
 import { QueueItem } from './components/QueueItem';
 import { motion, AnimatePresence } from 'framer-motion';
 import axios from 'axios';
-import { WindowControls } from './components/WindowControls';
 import qrcodeImg from './assets/qrcode_custom.jpg';
 import { applyThemeFromImage, resetTheme } from './utils/theme';
 import { isCompleted, isError, isTerminal } from './utils/downloadStatus';
@@ -534,7 +533,8 @@ function App() {
             status: job.status,
             speed: job.speed_str,
             downloaded: job.downloaded_bytes_str,
-            total: job.total_bytes_str
+            total: job.total_bytes_str,
+            resolution: job.resolution || null
           });
         }
         // R2.5: o backend usa `done`; aceitar também `completed` (legado da UI).
@@ -1955,6 +1955,16 @@ function App() {
                       <span>{progress.speed || 'Calculando...'}</span>
                     </div>
                   )}
+
+                  {progress.resolution && (() => {
+                    const requested = frozenDownloadOptionsRef.current?.quality;
+                    const below = typeof requested === 'string' && requested.endsWith('p') && parseInt(progress.resolution) < parseInt(requested);
+                    return below ? (
+                      <p className="text-xs text-amber-500/90 px-1 text-left">
+                        Entregue em {progress.resolution}: a qualidade pedida ({requested}) não estava disponível para nenhum método.
+                      </p>
+                    ) : null;
+                  })()}
 
                   <p className="text-xs text-secondary/50">
                     {progress.percent === 100 ? 'Quase lá, finalizando o arquivo...' : 'Aguarde um momento'}
