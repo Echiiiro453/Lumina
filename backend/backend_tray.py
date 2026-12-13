@@ -167,6 +167,13 @@ def create_tray_icon(window):
     def exit_app(icon, item):
         icon.stop()
         window.destroy()
+        # Termina o servidor de tokens junto com o app: o os._exit não roda a
+        # limpeza do uvicorn e deixaria o node.exe órfão em segundo plano.
+        try:
+            if main.bgutil_process:
+                main.bgutil_process.terminate()
+        except Exception:
+            pass
         os._exit(0)
 
     menu = pystray.Menu(
@@ -229,6 +236,11 @@ def start_desktop():
             
     # Inicia a janela com private_mode=False para não apagar o localStorage
     webview.start(on_loaded, private_mode=False)
+    try:
+        if main.bgutil_process:
+            main.bgutil_process.terminate()
+    except Exception:
+        pass
     os._exit(0)
 
 if __name__ == "__main__":

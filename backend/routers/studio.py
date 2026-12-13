@@ -170,6 +170,59 @@ async def studio_split(request: StudioSplitRequest, background_tasks: Background
     background_tasks.add_task(run_demucs_job, job_id, request.file_path, request.quality, request.model, request.two_stems)
     return {"job_id": job_id}
 
+@router.get("/api/studio_library")
+def get_studio_library():
+    """Faixas já separadas pela IA, com os arquivos de cada uma (para a aba IA Stems).
+
+    O demucs grava em AppMusica_Studio/<modelo>/<faixa>/<stem>.mp3 (a opção -n dá o
+    nome do modelo). Pastas gravadas sem esse nível, de versões antigas, também são
+    aceitas.
+    """
+    import math
+
+    studio_dir = get_studio_dir()
+
+    def _stems(folder, relative):
+        files = [
+            file for file in sorted(os.scandir(folder), key=lambda item: item.name.lower())
+            if file.is_file() and file.name.lower().endswith((".mp3", ".wav", ".flac", ".m4a", ".ogg"))
+        ]
+        return [
+            {"name": file.name, "path": f"AppMusica_Studio/{relative}/{file.name}",
+             "size": _human_size(file.stat().st_size)}
+            for file in files
+        ]
+
+    library = []
+    if os.path.isdir(studio_dir):
+        for entry in sorted(os.scandir(studio_dir), key=lambda item: item.name.lower()):
+            if not entry.is_dir():
+                continue
+            direct = _stems(entry.path, entry.name)
+            if direct:
+                # Formato antigo: faixa gravada direto na raiz da pasta do Studio.
+                library.append({"track": entry.name, "model": "htdemucs",
+                                "created_at": math.floor(entry.stat().st_mtime), "stems": direct})
+                continue
+            for track in sorted(os.scandir(entry.path), key=lambda item: item.stat().st_mtime, reverse=True):
+                if not track.is_dir():
+                    continue
+                stems = _stems(track.path, f"{entry.name}/{track.name}")
+                if stems:
+                    library.append({"track": track.name, "model": entry.name,
+                                    "created_at": math.floor(track.stat().st_mtime), "stems": stems})
+    library.sort(key=lambda item: item["created_at"], reverse=True)
+    return {"library": library}
+
+
+def _human_size(size):
+    size = float(size)
+    for unit in ("B", "KB", "MB", "GB"):
+        if size < 1024 or unit == "GB":
+            return f"{size:.1f} {unit}" if unit != "B" else f"{int(size)} B"
+        size /= 1024
+
+
 @router.get("/api/studio/jobs")
 def get_studio_all_jobs():
     return studio_jobs

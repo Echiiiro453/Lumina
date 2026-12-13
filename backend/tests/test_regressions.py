@@ -32,11 +32,9 @@ GET_ROUTES_SKIPPED = {"/check_update"}
 # removida do frontend, retire-o da lista para o teste exigir a correspondencia.
 # Removidos em 2026-12-12 junto com o AudioTrimmerModal (código sem uso):
 # /api/trim_audio e /stream/{} não são mais chamados por ninguém.
-KNOWN_MISSING_ENDPOINTS = {
-    "/api/studio_library": "LibraryModal: biblioteca do Studio",
-    "/api/scrobble": "PlayerBar: scrobble para o Last.fm",
-    "/shutdown": "SettingsModal: desligar",
-}
+# 2026-12-12: os três endpoints pendentes foram implementados (desligar o app,
+# scrobble do Last.fm e biblioteca do Studio) e a lista ficou vazia.
+KNOWN_MISSING_ENDPOINTS = {}
 MINIPLAYER_STATE = {
     "title": "Faixa de teste",
     "artist": "Artista de teste",
@@ -430,3 +428,45 @@ def test_discord_rpc_does_not_reconnect_on_every_update(monkeypatch, discord_rpc
     for _ in range(5):
         discord_rpc.update_presence("Faixa", "Artista", True)
     assert len(attempts) == 1
+
+
+# ── Desligar, Last.fm e biblioteca do Studio ──────────────────────────────────
+
+
+def test_lastfm_signature_vector():
+    """Assinatura MD5 do Last.fm: parâmetros em ordem alfabética + segredo no fim."""
+    import lastfm
+
+    params = {"method": "track.scrobble", "artist": "Capital Inicial", "track": "Sinal Fechado"}
+    assert lastfm._signed(params, "c0d1g0 d0 t3st3") == "a96c45012c9b58446bf118092f327147"
+
+
+def test_lastfm_endpoints_without_connection(client, monkeypatch):
+    monkeypatch.delenv("LUMINA_LASTFM_KEY", raising=False)
+    monkeypatch.delenv("LUMINA_LASTFM_SECRET", raising=False)
+
+    status = client.get("/api/lastfm/status")
+    assert status.status_code == 200
+    assert status.json() == {"configured": False, "connected": False, "username": "", "pending": False}
+
+    res = client.post("/api/scrobble", json={"artist": "Capital Inicial", "title": "Sinal Fechado"})
+    assert res.status_code == 400
+    assert "não conectado" in res.json()["detail"]
+
+
+def test_studio_library_lists_separated_tracks(client):
+    from utils import get_studio_dir
+
+    track_dir = Path(get_studio_dir()) / "htdemucs" / "Faixa de Teste"
+    track_dir.mkdir(parents=True, exist_ok=True)
+    (track_dir / "vocals.mp3").write_bytes(b"x" * 500)
+    (track_dir / "no_vocals.mp3").write_bytes(b"y" * 2049)
+
+    res = client.get("/api/studio_library")
+    assert res.status_code == 200
+    entry = next(item for item in res.json()["library"] if item["track"] == "Faixa de Teste")
+    assert entry["model"] == "htdemucs"
+    assert entry["created_at"] > 0
+    sizes = {stem["name"]: stem["size"] for stem in entry["stems"]}
+    assert sizes == {"vocals.mp3": "500 B", "no_vocals.mp3": "2.0 KB"}
+    assert entry["stems"][0]["path"].startswith("AppMusica_Studio/htdemucs/Faixa de Teste/")
